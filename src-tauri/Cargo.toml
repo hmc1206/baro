@@ -28,3 +28,4 @@ objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSWorkspace", "N
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSData", "NSFileManager", "NSURL", "NSError"] }
 objc2-core-foundation = { version = "0.3", features = ["CFMachPort", "CFRunLoop", "CFString", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes", "CGRemoteOperation", "CGEventSource", "CGWindowLevel"] }
+keyring = { version = "3", features = ["apple-native"] }

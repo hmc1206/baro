@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use crate::secret::Store;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Quicklink { pub keyword: String, pub name: String, pub url: String }
@@ -97,23 +98,108 @@ impl Default for Config {
     }
 }
 
-// 파일이 없으면 기본값으로 만들고, 형식이 잘못됐으면 덮어쓰지 않고 오류를 돌려줌
-pub fn load(path: &Path) -> Result<Config, String> {
-    match std::fs::read(path) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("설정 파일 형식 오류: {e}")),
-        Err(_) => {
-            let c = Config::default();
-            if let Some(dir) = path.parent() { crate::log::warn("설정 폴더 만들기", std::fs::create_dir_all(dir)); }
-            if let Some(b) = crate::log::warn("기본 설정 직렬화", serde_json::to_vec_pretty(&c)) { crate::log::warn("기본 설정 파일 만들기", std::fs::write(path, b)); }
-            Ok(c)
-        }
+// 키체인으로 옮기는 비밀 목록: (키체인 account, 값). 이메일·이름이 비면 키를 만들 수 없어 제외
+fn secrets_mut(c: &mut Config) -> Vec<(String, &mut String)> {
+    let mut v = vec![("anthropic".to_string(), &mut c.anthropic_api_key)];
+    for a in c.timetree_accounts.iter_mut().filter(|a| !a.email.trim().is_empty()) { v.push((format!("timetree:{}", a.email.trim()), &mut a.password)); }
+    for a in c.notion_accounts.iter_mut().filter(|a| !a.name.trim().is_empty()) { v.push((format!("notion:{}", a.name.trim()), &mut a.token)); }
+    v
+}
+
+// 로그에는 비밀 종류만 남김 (이메일·값은 남기지 않음)
+fn kind_of(key: &str) -> &str { key.split(':').next().unwrap_or(key) }
+
+// 파일에 쓸 사본: 키체인에 저장하고 다시 읽어 같음을 확인한 비밀은 비움. 하나라도 실패하면 그 값은 그대로 둠 (비밀을 잃지 않음)
+fn externalize(c: &Config, s: &dyn Store) -> Config {
+    let mut out = c.clone();
+    for (key, val) in secrets_mut(&mut out) {
+        if val.is_empty() { continue; }
+        let same = |r: Result<Option<String>, String>| matches!(r, Ok(Some(ref v)) if v == val.as_str());
+        let ok = same(s.get(&key)) || match s.set(&key, val) {
+            Ok(()) => same(s.get(&key)),
+            Err(e) => { crate::log::write(&format!("실패 키체인 보관({}): {e}", kind_of(&key))); false }
+        };
+        if ok { val.clear(); } else { crate::log::write(&format!("키체인 확인 실패({}): 설정 파일에 그대로 둠", kind_of(&key))); }
+    }
+    out
+}
+
+// 설정이 비어 있는 비밀은 키체인에서 채움 (메모리 설정만 채우고 파일은 건드리지 않음)
+fn resolve(c: &mut Config, s: &dyn Store) {
+    for (key, val) in secrets_mut(c) {
+        if !val.is_empty() { continue; }
+        match s.get(&key) { Ok(Some(v)) => *val = v, Ok(None) => {}, Err(e) => crate::log::write(&format!("실패 키체인 읽기({}): {e}", kind_of(&key))) }
     }
 }
 
-pub fn save(path: &Path, c: &Config) -> Result<(), String> {
+// 임시 파일에 쓰고 이름을 바꿈 → 도중에 꺼져도 설정 파일이 반쯤 쓰이지 않음
+fn write_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, b)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })
+}
+
+// 옮긴 비밀만 파일에서 비움. 다른 항목(모르는 항목 포함)은 그대로 둠 (키 순서만 가나다순으로 정렬될 수 있음)
+fn blank_in_file(raw: &[u8], before: &Config, after: &Config) -> Result<Vec<u8>, String> {
+    let mut v: serde_json::Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    if before.anthropic_api_key != after.anthropic_api_key { v["anthropic_api_key"] = "".into(); }
+    for (i, (b, a)) in before.timetree_accounts.iter().zip(&after.timetree_accounts).enumerate() {
+        if b.password != a.password { v["timetree_accounts"][i]["password"] = "".into(); }
+    }
+    for (i, (b, a)) in before.notion_accounts.iter().zip(&after.notion_accounts).enumerate() {
+        if b.token != a.token { v["notion_accounts"][i]["token"] = "".into(); }
+    }
+    serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())
+}
+
+fn parse(path: &Path) -> Result<Option<(Vec<u8>, Config)>, String> {
+    match std::fs::read(path) {
+        Ok(b) => { let c = serde_json::from_slice(&b).map_err(|e| format!("설정 파일 형식 오류: {e}"))?; Ok(Some((b, c))) }
+        Err(_) => Ok(None),
+    }
+}
+
+fn create_default(path: &Path) -> Config {
+    let c = Config::default();
+    if let Some(dir) = path.parent() { crate::log::warn("설정 폴더 만들기", std::fs::create_dir_all(dir)); }
+    if let Some(b) = crate::log::warn("기본 설정 직렬화", serde_json::to_vec_pretty(&c)) { crate::log::warn("기본 설정 파일 만들기", write_atomic(path, &b)); }
+    c
+}
+
+// 키체인 없이 파일 내용 그대로 읽음 (평가 테스트용)
+#[cfg(test)]
+pub fn load_plain(path: &Path) -> Result<Config, String> { Ok(parse(path)?.map(|(_, c)| c).unwrap_or_default()) }
+
+// 파일이 없으면 기본값으로 만들고, 형식이 잘못됐으면 덮어쓰지 않고 오류를 돌려줌
+// 파일에 평문 비밀이 있으면 키체인으로 옮기고 파일에서는 비움. 파일에서 빈 비밀은 키체인에서 채워 돌려줌
+pub fn load(path: &Path) -> Result<Config, String> { load_with(path, &crate::secret::Keychain) }
+
+pub fn load_with(path: &Path, s: &dyn Store) -> Result<Config, String> {
+    let Some((raw, mut c)) = parse(path)? else { return Ok(create_default(path)); };
+    let moved = externalize(&c, s);
+    if secrets_changed(&c, &moved) {
+        match blank_in_file(&raw, &c, &moved).and_then(|b| write_atomic(path, &b).map_err(|e| e.to_string())) {
+            Ok(()) => crate::log::write("비밀을 키체인으로 옮기고 설정 파일에서 지웠어요"),
+            Err(e) => crate::log::write(&format!("실패 설정 파일에서 비밀 지우기: {e}")),
+        }
+    }
+    resolve(&mut c, s);
+    Ok(c)
+}
+
+fn secrets_changed(a: &Config, b: &Config) -> bool {
+    a.anthropic_api_key != b.anthropic_api_key
+        || a.timetree_accounts.iter().zip(&b.timetree_accounts).any(|(x, y)| x.password != y.password)
+        || a.notion_accounts.iter().zip(&b.notion_accounts).any(|(x, y)| x.token != y.token)
+}
+
+pub fn save(path: &Path, c: &Config) -> Result<(), String> { save_with(path, c, &crate::secret::Keychain) }
+
+// 비밀은 키체인에 확인된 것만 파일에서 뺌 → 파일에는 비밀을 새로 쓰지 않음
+pub fn save_with(path: &Path, c: &Config, s: &dyn Store) -> Result<(), String> {
     // 직렬화에 실패해도 빈 파일로 덮어쓰지 않음
-    let b = serde_json::to_vec_pretty(c).map_err(|e| format!("설정을 저장하지 못했어요: {e}"))?;
-    std::fs::write(path, b).map_err(|e| e.to_string())
+    let b = serde_json::to_vec_pretty(&externalize(c, s)).map_err(|e| format!("설정을 저장하지 못했어요: {e}"))?;
+    write_atomic(path, &b).map_err(|e| e.to_string())
 }
 
 // 지금 있는 기능(고정 기능 + 노트 검색 + 검색어 없는 퀵링크)의 단축키. 저장된 값이 없으면 기본값
@@ -144,8 +230,10 @@ pub struct PublicConfig {
     pub error: Option<String>,
 }
 
-pub fn public(path: &Path) -> PublicConfig {
-    match load(path) {
+pub fn public(path: &Path) -> PublicConfig { public_with(path, &crate::secret::Keychain) }
+
+pub fn public_with(path: &Path, s: &dyn Store) -> PublicConfig {
+    match load_with(path, s) {
         Ok(c) => PublicConfig {
             ai_ready: c.ai_provider != "claude" || !c.anthropic_api_key.trim().is_empty(),
             ai_model: if c.ai_provider == "claude" { c.ai_model } else { c.ollama_model },
@@ -160,6 +248,78 @@ pub fn public(path: &Path) -> PublicConfig {
 
 #[cfg(test)]
 mod tests {
+
+    use super::*;
+    use crate::secret::Fake;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("baro-cfg-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.join("config.json")
+    }
+    fn with_secrets() -> Config {
+        let mut c = Config { anthropic_api_key: "sk-A".into(), ..Default::default() };
+        c.timetree_accounts = vec![TimetreeAccount { name: "t".into(), email: "a@b.c".into(), password: "pw1".into(), ..Default::default() }];
+        c.notion_accounts = vec![NotionAccount { name: "work".into(), token: "tok1".into(), ..Default::default() }];
+        c
+    }
+
+    #[test]
+    fn migrates_plain_secrets_to_store_and_blanks_file() {
+        let p = tmp("mig");
+        let mut raw: serde_json::Value = serde_json::to_value(with_secrets()).unwrap();
+        raw["custom_unknown"] = 7.into();
+        std::fs::write(&p, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+        let s = Fake::default();
+        let c = load_with(&p, &s).unwrap();
+        // 메모리 설정은 그대로 채워짐
+        assert_eq!((c.anthropic_api_key.as_str(), c.timetree_accounts[0].password.as_str(), c.notion_accounts[0].token.as_str()), ("sk-A", "pw1", "tok1"));
+        {
+            let m = s.map.lock().unwrap();
+            assert_eq!(m.get("anthropic").map(String::as_str), Some("sk-A"));
+            assert_eq!(m.get("timetree:a@b.c").map(String::as_str), Some("pw1"));
+            assert_eq!(m.get("notion:work").map(String::as_str), Some("tok1"));
+        }
+        let file = std::fs::read_to_string(&p).unwrap();
+        assert!(!file.contains("sk-A") && !file.contains("pw1") && !file.contains("tok1"));
+        assert!(file.contains("custom_unknown") && file.contains("a@b.c") && file.contains("\"work\""));
+        assert!(!p.with_extension("json.tmp").exists());
+        // 다시 읽어도 키체인에서 채워짐
+        let c2 = load_with(&p, &s).unwrap();
+        assert_eq!((c2.anthropic_api_key.as_str(), c2.notion_accounts[0].token.as_str()), ("sk-A", "tok1"));
+    }
+
+    #[test]
+    fn keeps_plain_secret_when_store_fails() {
+        let p = tmp("fail");
+        std::fs::write(&p, serde_json::to_vec_pretty(&with_secrets()).unwrap()).unwrap();
+        let s = Fake::default();
+        s.fail.store(true, std::sync::atomic::Ordering::Relaxed);
+        let c = load_with(&p, &s).unwrap();
+        assert_eq!(c.anthropic_api_key, "sk-A");
+        let file = std::fs::read_to_string(&p).unwrap();
+        assert!(file.contains("sk-A") && file.contains("pw1") && file.contains("tok1"));
+        save_with(&p, &c, &s).unwrap();
+        assert!(std::fs::read_to_string(&p).unwrap().contains("tok1"));
+    }
+
+    #[test]
+    fn save_never_writes_secrets_to_file() {
+        let p = tmp("save");
+        let s = Fake::default();
+        let c = with_secrets();
+        save_with(&p, &c, &s).unwrap();
+        let file = std::fs::read_to_string(&p).unwrap();
+        assert!(!file.contains("sk-A") && !file.contains("pw1") && !file.contains("tok1"));
+        let back = load_with(&p, &s).unwrap();
+        assert_eq!((back.anthropic_api_key.as_str(), back.timetree_accounts[0].password.as_str()), ("sk-A", "pw1"));
+        // 키체인에만 있는 비밀도 개수에 잡힘
+        let pc = public_with(&p, &s);
+        assert_eq!((pc.notion_accounts, pc.timetree_accounts), (1, 1));
+    }
+
+
     use tauri_plugin_global_shortcut::Shortcut;
 
     // 기본 단축키와 화면에서 만드는 형식(e.code 기반)이 모두 해석되는지

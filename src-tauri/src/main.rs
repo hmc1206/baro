@@ -15,6 +15,7 @@ mod indexer;
 mod log;
 mod news;
 mod notion;
+mod secret;
 mod timetree;
 mod desktop;
 mod rag;

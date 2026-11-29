@@ -437,7 +437,7 @@ mod tests {
         if let Some(e) = &ef { crate::embed::init(Path::new(e)); }
         // 앱처럼 비밀번호 모음 폴더는 뺌
         let cfg = std::env::var("HOME").map(|h| Path::new(&h).join("Library/Application Support/dev.hmc.baro/config.json")).ok()
-            .and_then(|p| crate::config::load(&p).ok());
+            .and_then(|p| crate::config::load_plain(&p).ok());
         let skip = skip_list(&cfg.map(|c| c.note_searches.into_iter().filter(|n| n.kind == "passwords").map(|n| n.dir).collect::<Vec<_>>()).unwrap_or_default());
         let t = std::time::Instant::now();
         let ix = index(vault, &skip);
