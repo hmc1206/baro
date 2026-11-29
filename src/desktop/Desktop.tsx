@@ -32,7 +32,7 @@ const DOCK: { action: string; icon: string; label: string; panel?: PanelId }[] =
   { action: "ai", icon: "ai", label: "AI에게 묻기", panel: "ai" },
 ];
 
-type Data = { events: CalEvent[]; dbs: CalDb[]; error: string | null; loaded?: boolean }; // loaded: 노션에서 한 번이라도 받았는지
+type Data = { events: CalEvent[]; dbs: CalDb[]; error: string | null; loaded?: boolean; range?: { start: string; end: string } }; // loaded: 노션에서 한 번이라도 받았는지, range: 받은 범위
 // 메뉴 막대·Dock 자리 (WebKit의 screen.availTop은 표준 타입에 없음)
 const availTop = (screen as Screen & { availTop?: number }).availTop ?? 0;
 const TITLES: Record<PanelId, { title: string; icon: string }> = { calendar: { title: "캘린더", icon: "daily" }, clipboard: { title: "클립보드 기록", icon: "clip" }, memo: { title: "빠른 메모 · 오늘 Daily", icon: "memo" },
@@ -137,8 +137,8 @@ export function Desktop() {
     const r = range(dayRef.current);
     loaded.current = r;
     return invoke<Data>("notion_events", { ...r, fresh: false })
-      .then(d => { if (my === seq.current) setData({ events: paint(d.events), dbs: d.dbs, error: null, loaded: true }); })
-      .catch(e => { if (my === seq.current) setData(o => ({ ...o, loaded: true, error: String(e) === "NO_ACCOUNT" ? "노션 계정이 연결되지 않았어요 · 런처의 캘린더에서 연결" : String(e) })); });
+      .then(d => { if (my === seq.current) setData({ events: paint(d.events), dbs: d.dbs, error: null, loaded: true, range: r }); })
+      .catch(e => { if (my === seq.current) setData(o => ({ ...o, loaded: true, range: r, error: String(e) === "NO_ACCOUNT" ? "노션 계정이 연결되지 않았어요 · 런처의 캘린더에서 연결" : String(e) })); });
   };
   useEffect(() => {
     load();
@@ -159,6 +159,9 @@ export function Desktop() {
   }, [day]);
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(null), 4000); return () => clearTimeout(t); }, [msg]);
 
+  // 고른 날까지 받아 왔나: 먼 날을 고르고 다시 읽는 동안은 "할 일이 없어요" 대신 불러오는 중으로
+  const want = range(day);
+  const ready = !!data.loaded && !!data.range && data.range.start <= want.start && data.range.end >= want.end;
   const list = dayList(data.events, day, today);
   const pos = Math.max(0, Math.min(at, list.length - 1));
   const cur = list[pos];
@@ -279,7 +282,7 @@ export function Desktop() {
               <span className="dk-chip">{rel}{rel !== dayName && <em>{dayName}</em>}</span>
               {list.length > 0 && <span className="dk-count">남은 {left} · 전체 {list.length}</span>}
             </div>
-            {!data.loaded ? <div className="dk-hero"><span className="dk-skel" style={{ fontSize: 48 }} /><span className="dk-skel sm" /></div> : data.error ? <p className="dk-empty">{data.error}</p> : cur ? <>
+            {!ready ? <div className="dk-hero"><span className="dk-skel" style={{ fontSize: 48 }} /><span className="dk-skel sm" /></div> : data.error ? <p className="dk-empty">{data.error}</p> : cur ? <>
               <div className="dk-hero">
                 <span className="dk-when">{rel} · {cur.start.slice(0, 10) < today ? `밀림 · ${+cur.start.slice(5, 7)}/${+cur.start.slice(8, 10)}` : timeOf(cur)}
                   {cur.end && cur.end.slice(0, 10) !== cur.start.slice(0, 10) && ` ~ ${+cur.end.slice(5, 7)}/${+cur.end.slice(8, 10)}`}</span>
@@ -296,7 +299,7 @@ export function Desktop() {
         </section>
 
         {/* 홈 오른쪽: 그날 할 일 짧게 (누르면 위 카드로) */}
-        {data.loaded && list.length > 0 && <section className="dk-homelist dk-glass">
+        {ready && list.length > 0 && <section className="dk-homelist dk-glass">
           <div className="dk-box-k"><b>{rel} 할 일</b><em>{list.length - left}/{list.length} 완료</em></div>
           <ul className="dk-rows">
             {list.slice(0, 6).map((e, i) => (
@@ -317,7 +320,7 @@ export function Desktop() {
           <button className="dk-btn" onClick={() => go("todo")}>{rel} 계획 보기 →</button>
         </section>
         {/* 다가오는 일: 고른 날 다음 7일 안의 안 한 일 (누르면 그날로) */}
-        {data.loaded && upcoming.length > 0 && <section className="dk-homelist dk-glass">
+        {ready && upcoming.length > 0 && <section className="dk-homelist dk-glass">
           <div className="dk-box-k"><b>다가오는 일</b><em>{upcoming.length}</em></div>
           <ul className="dk-rows">
             {upcoming.map(e => (
@@ -329,7 +332,7 @@ export function Desktop() {
             ))}
           </ul>
         </section>}
-      </main> : scr === "study" ? <CurriculumBoard /> : <TodoBoard {...{ list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !data.loaded, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} />, addInput: <div className="dk-addbox">
+      </main> : scr === "study" ? <CurriculumBoard /> : <TodoBoard {...{ list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} />, addInput: <div className="dk-addbox">
             <input className="dk-add" value={text} placeholder="할 일 적고 Enter · 날짜·시각은 아래에서"
               onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(addDate, addTime, addEnd); }} />
             <div className="dk-addrow">

@@ -12,7 +12,22 @@ type Field = { key: string; search: NoteSearch; name: string; stages: Doc[]; don
 type Next = { field: string; search: NoteSearch; d: Doc };
 // 아래 카드에 보여 줄 개념: 어느 커리큘럼·단계의 어느 개념인지 + 읽어 온 개념 노트
 type Focus = { search: NoteSearch; stage: Doc; c: Concept; doc?: Doc; loading: boolean; error?: string };
-type Data = { fields: Field[]; next: Next[]; loaded: boolean; error: string | null };
+type Data = { fields: Field[]; next: Next[]; loaded: boolean; error: string | null; fresh?: boolean }; // fresh: 이번에 새로 읽은 것 (아니면 지난번 결과)
+
+// 지난번 결과를 저장해 두고 화면을 열면 먼저 보여 줌 (외장 디스크 첫 읽기가 15~30초라서). 단계의 reviews는 Map이라 따로 변환
+const SNAP_KEY = "baro.desktop.study.snap";
+const toJson = (_: string, v: unknown) => v instanceof Map ? { __map: [...v] } : v;
+const fromJson = (_: string, v: unknown) => v && typeof v === "object" && "__map" in v ? new Map((v as { __map: [unknown, unknown][] }).__map) : v;
+function readSnap(): Data | null {
+  try {
+    const raw = localStorage.getItem(SNAP_KEY);
+    const d = raw ? JSON.parse(raw, fromJson) as Data : null;
+    return d && Array.isArray(d.fields) && Array.isArray(d.next) ? { ...d, loaded: true, error: null, fresh: false } : null;
+  } catch { return null; }
+}
+function saveSnap(d: Data) {
+  try { localStorage.setItem(SNAP_KEY, JSON.stringify({ fields: d.fields, next: d.next }, toJson)); } catch { /* 저장 못 해도 화면은 그대로 */ }
+}
 
 const PICK_KEY = "baro.desktop.study.field";
 const isDone = (s?: string) => s === "완료" || s === "done";
@@ -49,7 +64,8 @@ async function load(): Promise<Omit<Data, "loaded">> {
 }
 
 export function CurriculumBoard() {
-  const [data, setData] = useState<Data>({ fields: [], next: [], loaded: false, error: null });
+  const [data, setData] = useState<Data>(() => readSnap() ?? { fields: [], next: [], loaded: false, error: null });
+  const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<string | null>(() => { try { return localStorage.getItem(PICK_KEY); } catch { return null; } });
   const [openStage, setOpenStage] = useState<string | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -69,7 +85,14 @@ export function CurriculumBoard() {
     const md = (d.body || "").replace(/<!--[\s\S]*?-->/g, "").trim();
     return marked.parse(md || (d.stub ? "_아직 개념 노트가 없어요. 공부 카드에서 만들 수 있어요_" : "_내용이 없는 노트예요_"), { async: false }) as string;
   }, [focus]);
-  const reload = () => load().then(d => setData({ ...d, loaded: true }), e => setData(x => ({ ...x, loaded: true, error: String(e) })));
+  const reload = () => {
+    setBusy(true);
+    return load().then(d => {
+      const next = { ...d, loaded: true, fresh: true };
+      setData(next);
+      if (!d.error && d.fields.length) saveSnap(next);
+    }, e => setData(x => ({ ...x, loaded: true, error: String(e) }))).finally(() => setBusy(false));
+  };
   useEffect(() => {
     reload();
     // 런처에서 공부하고 돌아오면 새로 (창이 다시 보일 때)
@@ -137,7 +160,7 @@ export function CurriculumBoard() {
   return (
     <main className="dk-board dk-cu">
       <section className="dk-glass dk-cu-fields">
-        <div className="dk-box-k"><b>분야별 진행</b><span>누르면 단계가 펼쳐져요</span><button className="dk-link" onClick={reload}>새로 읽기</button></div>
+        <div className="dk-box-k"><b>분야별 진행</b><span>누르면 단계가 펼쳐져요</span><button className="dk-link" disabled={busy} onClick={reload}>{busy ? (data.fields.length ? "새로 읽는 중…" : "불러오는 중…") : "새로 읽기"}</button></div>
         {data.fields.length ? <ul className="dk-cu-list">
           {data.fields.map(f => {
             const pct = f.total ? Math.round(f.done / f.total * 100) : 0;
