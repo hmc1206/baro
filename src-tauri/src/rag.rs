@@ -177,8 +177,20 @@ pub fn index(vault: &Path, skip: &[String]) -> std::sync::Arc<Index> {
 
 // 질문 → 단어별 검색 단위 (흔한 말·조사 뺀 단어마다)
 fn query_words(q: &str) -> Vec<Vec<String>> {
-    terms(q).iter().map(|w| tokenize(w)).filter(|t| !t.is_empty()).collect()
+    let t = terms(q);
+    let mut words: Vec<Vec<String>> = t.iter().map(|w| tokenize(w)).filter(|t| !t.is_empty()).collect();
+    // 한글 질문이 영문 제목에 닿게: "남은 작업"은 Tasks 노트 (이미 같은 말이 있으면 더하지 않음)
+    for (ko, en) in ALIAS {
+        let en = tokenize(en);
+        if t.iter().any(|w| w == ko) && !words.contains(&en) { words.push(en); }
+    }
+    words
 }
+
+const ALIAS: &[(&str, &str)] = &[("작업", "tasks"), ("할일", "tasks")];
+// 비교·차이를 묻는 질문이면 비교 노트(제목에 vs, 비교 폴더)를 올림
+const COMPARE: &[&str] = &["차이", "비교", "vs", "versus", "다른점"];
+const COMPARE_W: f32 = 0.4;
 
 // BM25 (k1 1.2, b 0.75) × 질문 단어를 몇 개나 담았는지
 fn score_chunks(ix: &Index, words: &[Vec<String>]) -> Vec<(f32, usize)> {
@@ -254,8 +266,10 @@ pub fn rank(ix: &Index, q: &str, qvec: Option<&[f32]>, n: usize) -> Vec<Hit> {
         if words.is_empty() { return 0.0; }
         words.iter().filter(|w| !w.is_empty() && w.iter().all(|t| ix.docs[d].name_toks.contains(t))).count() as f32 / words.len() as f32
     };
+    let compare = terms(q).iter().any(|w| COMPARE.contains(&w.as_str()));
+    let is_compare = |d: usize| compare && (ix.docs[d].title.to_lowercase().contains(" vs ") || ix.docs[d].file.contains("비교/"));
     let mut docs: Vec<(f32, usize)> = per_doc.iter()
-        .map(|(&d, cs)| ((cs[0].0 + 0.2 * cs[1..].iter().take(3).map(|c| c.0).sum::<f32>()) * (1.0 + NAME_W * name_cover(d)), d)).collect();
+        .map(|(&d, cs)| ((cs[0].0 + 0.2 * cs[1..].iter().take(3).map(|c| c.0).sum::<f32>()) * (1.0 + NAME_W * name_cover(d)) * if is_compare(d) { 1.0 + COMPARE_W } else { 1.0 }, d)).collect();
     docs.sort_by(|a, b| b.0.total_cmp(&a.0));
     let qt: std::collections::HashSet<&String> = words.iter().flatten().collect();
     docs.into_iter().take(n).map(|(_, d)| {

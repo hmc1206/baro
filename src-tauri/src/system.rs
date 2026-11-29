@@ -130,7 +130,7 @@ pub fn recent_files(n: usize) -> Vec<String> {
         .filter(|l| !SKIP.iter().any(|s| l.contains(s)) && !l.rsplit('/').next().unwrap_or("").starts_with("._"))
         .filter_map(|l| std::fs::metadata(&l).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()).map(|t| (t, l)))
         .collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.sort_by_key(|a| std::cmp::Reverse(a.0));
     let v: Vec<String> = out.into_iter().take(n).map(|(_, l)| l).collect();
     *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), v.clone()));
     v

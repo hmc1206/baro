@@ -17,13 +17,17 @@ struct Chunk { id: u32, text: String }
 #[derive(Serialize, Clone)]
 struct Done { id: u32, error: Option<String> }
 
-pub async fn ask(app: AppHandle, c: Config, id: u32, prompt: String) {
+// fixer가 있으면(뉴스 답변) 고유명사 오타를 기사 표기로 고쳐서 내보냄
+pub async fn ask(app: AppHandle, c: Config, id: u32, prompt: String, fixer: Option<crate::news::Fixer>) {
+    let mut fixer = fixer.filter(|f| !f.is_empty());
+    let send = |text: String| { if !text.is_empty() { let _ = app.emit("ai-chunk", Chunk { id, text }); } };
+    let mut on_text = |t: &str| send(match fixer.as_mut() { Some(f) => f.push(t), None => t.to_string() });
     let r = if c.ai_provider == "claude" {
-        stream(&app, c.anthropic_api_key.trim(), &c.ai_model, id, &prompt).await
+        stream(c.anthropic_api_key.trim(), &c.ai_model, &prompt, &mut on_text).await
     } else {
-        ollama(c.ollama_url.trim_end_matches('/'), &c.ollama_model, &prompt,
-            |text| { let _ = app.emit("ai-chunk", Chunk { id, text: text.to_string() }); }).await
+        ollama(c.ollama_url.trim_end_matches('/'), &c.ollama_model, &prompt, &mut on_text).await
     };
+    if let Some(f) = fixer.as_mut() { send(f.finish()); }
     let _ = app.emit("ai-done", Done { id, error: r.err() });
 }
 
@@ -60,7 +64,7 @@ async fn ollama(url: &str, model: &str, prompt: &str, mut on_text: impl FnMut(&s
     Ok(())
 }
 
-async fn stream(app: &AppHandle, key: &str, model: &str, id: u32, prompt: &str) -> Result<(), String> {
+async fn stream(key: &str, model: &str, prompt: &str, mut on_text: impl FnMut(&str)) -> Result<(), String> {
     let body = json!({
         "model": model,
         "max_tokens": 64000,
@@ -106,8 +110,7 @@ async fn stream(app: &AppHandle, key: &str, model: &str, id: u32, prompt: &str) 
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 match v["type"].as_str() {
                     Some("content_block_delta") if v["delta"]["type"] == "text_delta" => {
-                        let text = v["delta"]["text"].as_str().unwrap_or("").to_string();
-                        let _ = app.emit("ai-chunk", Chunk { id, text });
+                        on_text(v["delta"]["text"].as_str().unwrap_or(""));
                     }
                     Some("message_delta") if v["delta"]["stop_reason"] == "refusal" => {
                         return Err("이 요청에는 답할 수 없어요.".into());

@@ -71,7 +71,7 @@ fn load() -> HashMap<u64, Q> {
         let q = if new {
             Q { scale: f32::from_le_bytes(b[o + 8..o + 12].try_into().unwrap()), v: b[o + 12..o + rec].iter().map(|&x| x as i8).collect() }
         } else {
-            quant(&b[o + 8..o + rec].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>())
+            quant(&b[o + 8..o + rec].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect::<Vec<_>>())
         };
         map.insert(k, q);
     }

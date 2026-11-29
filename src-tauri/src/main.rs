@@ -193,7 +193,7 @@ fn main() {
                     return;
                 }
                 if let Some(p) = action.as_deref().and_then(|a| panel_for(app, a)) {
-                    if let Err(e) = (|| { remember_front(app); desktop::open_panel(app, &data_dir(app), &p) })() { log::write(&format!("바탕화면 패널 실패: {e}")); }
+                    if let Err(e) = { remember_front(app); desktop::open_panel(app, &data_dir(app), &p) } { log::write(&format!("바탕화면 패널 실패: {e}")); }
                     return;
                 }
                 if let (Some(action), Some(w)) = (action, app.get_webview_window("main")) { toggle(&w, &action); }

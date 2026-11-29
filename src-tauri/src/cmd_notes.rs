@@ -62,12 +62,14 @@ pub fn note_toggle_task(id: String, file: String, index: usize, text: String, do
 }
 
 // 커리큘럼 개념: 완료 기준(index번째 체크박스)에 증거를 달고 체크. field가 있으면 머리말 evidence에도
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn note_add_evidence(id: String, file: String, index: usize, text: String, date: String, body: String, field: Option<String>, app: AppHandle) -> Result<(), String> {
     wiki::add_evidence(&record_dir(&app, &id)?, &file, index, &text, &date, &body, field.as_deref())
 }
 
 // 커리큘럼 개념: 완료 기준 아래 n번째 증거 고치기 (체크·상태는 그대로)
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn note_edit_evidence(id: String, file: String, index: usize, text: String, n: usize, first: String, body: String, field: Option<String>, app: AppHandle) -> Result<(), String> {
     wiki::edit_evidence(&record_dir(&app, &id)?, &file, index, &text, n, &first, &body, field.as_deref())
@@ -99,6 +101,7 @@ pub fn memo_restore(id: String, file: String, date: String, section: String, lin
 }
 
 // 빠른 메모 기록 고치기: 그 항목을 지운 자리에 고친 내용을 넣음
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn memo_replace(id: String, file: String, date: String, section: String, index: usize, first: String, text: String, app: AppHandle) -> Result<(), String> {
     if text.trim().is_empty() { return Err("고친 내용이 비어 있어요.".into()); }

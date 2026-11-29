@@ -12,7 +12,7 @@ static SNIPPETS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static BUF: Mutex<String> = Mutex::new(String::new());
 const PREFIX: char = ';';
 const KEEP: usize = 40;
-const MAGIC: i64 = 0x0BA_0E_A9; // Baro가 직접 보낸 키 입력 표시 (다시 읽지 않게)
+const MAGIC: i64 = 0x00BA_0EA9; // Baro가 직접 보낸 키 입력 표시 (다시 읽지 않게)
 
 pub fn set_snippets(list: &[crate::config::Snippet]) {
     *SNIPPETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = list.iter().filter(|s| !s.keyword.trim().is_empty())

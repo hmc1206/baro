@@ -9,22 +9,22 @@ pub async fn ask_ai(id: u32, prompt: String, app: AppHandle) -> Result<Vec<rag::
         return Err("설정 파일에 anthropic_api_key를 넣거나 ai_provider를 \"ollama\"로 바꿔 주세요.".into());
     }
     // 최신 소식을 묻는 질문이면 뉴스를 먼저 가져와 근거로 붙임. 출처 링크는 모델이 아니라 여기서 만듦
-    let (prompt, sources) = if news::detect(&prompt) { with_news(&prompt).await } else { (prompt, vec![]) };
-    tauri::async_runtime::spawn(ai::ask(app, c, id, prompt));
+    let (prompt, sources, fixer) = if news::detect(&prompt) { with_news(&prompt).await } else { (prompt, vec![], None) };
+    tauri::async_runtime::spawn(ai::ask(app, c, id, prompt, fixer));
     Ok(sources)
 }
 
 // 뉴스 기사를 붙인 질문과 출처 목록. 가져오지 못하면 로그만 남기고 질문 그대로(뉴스 없이 답함)
-async fn with_news(question: &str) -> (String, Vec<rag::Source>) {
+async fn with_news(question: &str) -> (String, Vec<rag::Source>, Option<news::Fixer>) {
     match log::warn("뉴스 가져오기", news::fetch(&news::keyword(question)).await) {
         Some(items) => {
             let sources = items.iter().map(|a| rag::Source {
                 title: if a.source.is_empty() { a.title.clone() } else { format!("{} · {}", a.title, a.source) },
                 file: a.link.clone(),
             }).collect();
-            (news::prompt(&news::today(), question, &items), sources)
+            (news::prompt(&news::today(), question, &items), sources, Some(news::Fixer::new(&items)))
         }
-        None => (question.to_string(), vec![]),
+        None => (question.to_string(), vec![], None),
     }
 }
 
@@ -58,7 +58,7 @@ pub async fn ask_notes(id: u32, question: String, app: AppHandle) -> Result<Vec<
     let hits = rag::rank(&ix, &question, qvec.as_deref(), 5);
     if hits.is_empty() { return Err("질문과 관련된 노트를 찾지 못했어요. 노트에 나올 만한 단어로 물어보세요.".into()); }
     let sources = hits.iter().map(|h| rag::Source { title: h.title.clone(), file: h.file.clone() }).collect();
-    tauri::async_runtime::spawn(ai::ask(app, c, id, rag::prompt(&question, &hits)));
+    tauri::async_runtime::spawn(ai::ask(app, c, id, rag::prompt(&question, &hits), None));
     Ok(sources)
 }
 

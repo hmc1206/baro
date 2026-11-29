@@ -36,7 +36,7 @@ pub fn scan() -> Vec<AppEntry> {
     let mut out: Vec<AppEntry> = roots().into_iter().filter(|r| r.exists())
         .flat_map(|r| WalkDir::new(r).max_depth(4).into_iter()
             // .app 번들 내부로는 들어가지 않음
-            .filter_entry(|e| e.depth() == 0 || e.path().parent().map_or(true, |p| ext_of(p) != "app"))
+            .filter_entry(|e| e.depth() == 0 || e.path().parent().is_none_or(|p| ext_of(p) != "app"))
             .filter_map(Result::ok))
         .filter(|e| EXTS.contains(&ext_of(e.path()).as_str()))
         .filter_map(|e| {

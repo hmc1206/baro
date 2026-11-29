@@ -78,7 +78,7 @@ fn is_hub(text: &str) -> bool {
 fn stage_links(text: &str) -> Vec<String> {
     text.lines().filter(|l| l.starts_with("**단계 상태**")).filter_map(|l| {
         let s = &l[l.find("단계 노트: [[")? + "단계 노트: [[".len()..];
-        let e = s.find(|c| c == '|' || c == ']' || c == '#')?;
+        let e = s.find(['|', ']', '#'])?;
         Some(s[..e].trim().to_string())
     }).collect()
 }
@@ -291,8 +291,8 @@ pub fn set_task_state(dir: &str, file: &str, index: usize, text: &str, value: &s
 // index번째 할 일 줄 찾기 → (줄 시작 위치, 줄 길이(줄바꿈 제외), 체크 글자 위치)
 fn find_task(src: &str, index: usize, text: &str) -> Result<(usize, usize, usize), String> {
     let mut start = 0;
-    if src.starts_with("---\n") {
-        if let Some(e) = src[4..].find("\n---") { start = src[4 + e + 1..].find('\n').map(|k| 4 + e + 1 + k + 1).unwrap_or(src.len()); }
+    if let Some(rest) = src.strip_prefix("---\n") {
+        if let Some(e) = rest.find("\n---") { start = src[4 + e + 1..].find('\n').map(|k| 4 + e + 1 + k + 1).unwrap_or(src.len()); }
     }
     let (mut off, mut n, mut fence) = (start, 0usize, "");
     for line in src[start..].split_inclusive('\n') {
@@ -372,6 +372,7 @@ fn with_evidence(src: &str, index: usize, text: &str, date: &str, body: &str, fi
 
 // 완료 기준 증거 고치기: index번째 체크박스 아래 n번째 증거(첫 줄 = first)를 body로 바꿈. 날짜는 그대로.
 // field가 있으면 머리말 evidence의 같은 항목("날짜 field: 첫 줄")도 새 첫 줄로
+#[allow(clippy::too_many_arguments)]
 pub fn edit_evidence(dir: &str, file: &str, index: usize, text: &str, n: usize, first: &str, body: &str, field: Option<&str>) -> Result<(), String> {
     let f = inside(dir, file)?;
     let src = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;

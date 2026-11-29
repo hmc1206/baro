@@ -11,6 +11,6 @@ pub fn rank(apps: &[AppEntry], usage: &HashMap<String, u32>, q: &str, n: usize) 
             Some((s + *usage.get(&a.path).unwrap_or(&0) as i64 * 10, a))
         })
         .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     v.into_iter().take(n).map(|(_, a)| a.clone()).collect()
 }
