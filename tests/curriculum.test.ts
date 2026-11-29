@@ -217,3 +217,16 @@ test("callouts: 접히는 콜아웃은 details, 코드 블록 안은 그대로",
   assert.match(md, /다음 문단\n> \*\*참고\*\*\n> 내용/);
   assert.match(md, /```\n> \[!tip\]- 코드 안\n```/);
 });
+
+test("reviewGap·setConceptState·applyConcept: 복습 간격과 허브 줄 상태를 메모리에서 같게 바꿈", async () => {
+  const { reviewGap: gap, setConceptState: set, conceptsOf: cs } = await import("../src/notes.ts");
+  assert.equal(gap(), 7); assert.equal(gap("2026-11-10", "2026-11-03"), 21); assert.equal(gap("2026-12-01", "2026-11-10"), 60);
+  const stage = { name: "s", category: "fe", summary: "", aliases: [], related: [], markdown: "", examples: [], file: "hub.md", stub: false, meta: {}, heading: "A", taskBase: 0,
+    body: "- [ ] [[A1|개념 1]] · 필수 · 학습 전\n- [ ] [[A2]] · 선행: A1" } as Doc;
+  const c = cs(stage)[0];
+  const done = set(stage, c, { status: "완료", review: "2026-12-01" });
+  assert.equal(cs(done)[0].status, "완료"); assert.equal(cs(done)[0].review, "2026-12-01"); assert.match(done.body, /^- \[x\] \[\[A1\|개념 1\]\] · 필수 · 완료\n/);
+  const again = set(done, cs(done)[0], { status: "학습 중" });
+  assert.match(again.body, /^- \[ \] .* · 필수 · 학습 중\n/); assert.equal(cs(again)[1].status, "학습 전");
+  assert.equal(cs(again)[0].hubText, "[[A1|개념 1]] · 필수 · 학습 중");
+});

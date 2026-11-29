@@ -6,10 +6,12 @@ import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import { invoke } from "@tauri-apps/api/core";
 import { getConfig, loadConfig } from "../commands";
-import { byStage, conceptDocs, conceptsOf, loadDocs, nextUp, type Concept, type Doc, type NoteSearch } from "../notes";
+import { byStage, conceptDocs, conceptsOf, loadDocs, localDate, nextUp, reviewGap, addDays, type Concept, type Doc, type NoteSearch } from "../notes";
+import { applyConcept, fieldProgress, isDoing, isDone, type Field, type Next } from "./curriculumData";
 
-type Field = { key: string; search: NoteSearch; name: string; stages: Doc[]; done: number; total: number; unit: string; stage: string; hub: string };
-type Next = { field: string; search: NoteSearch; d: Doc };
+export { fieldProgress };
+const STATES = ["학습 전", "학습 중", "복습 필요", "완료"];
+
 // 아래 카드에 보여 줄 개념: 어느 커리큘럼·단계의 어느 개념인지 + 읽어 온 개념 노트
 type Focus = { search: NoteSearch; stage: Doc; c: Concept; doc?: Doc; loading: boolean; error?: string };
 type Data = { fields: Field[]; next: Next[]; loaded: boolean; error: string | null; fresh?: boolean }; // fresh: 이번에 새로 읽은 것 (아니면 지난번 결과)
@@ -30,20 +32,6 @@ function saveSnap(d: Data) {
 }
 
 const PICK_KEY = "baro.desktop.study.field";
-const isDone = (s?: string) => s === "완료" || s === "done";
-const isDoing = (s?: string) => s === "학습 중" || s === "doing";
-
-// 분야 하나의 진행: 개념 체크박스가 있으면 개념 수, 없으면(보안처럼) 단계 수
-export function fieldProgress(stages: Doc[]): { done: number; total: number; unit: string; stage: string } {
-  const sorted = [...stages].sort(byStage);
-  const cs = sorted.flatMap(conceptsOf).filter(c => c.hubIndex >= 0);
-  const cur = sorted.find(s => !isDone(s.meta.status)) ?? sorted[sorted.length - 1];
-  const stage = cur?.heading ?? cur?.name ?? "";
-  return cs.length
-    ? { done: cs.filter(c => isDone(c.status)).length, total: cs.length, unit: "개념", stage }
-    : { done: sorted.filter(s => isDone(s.meta.status)).length, total: sorted.length, unit: "단계", stage };
-}
-
 async function load(): Promise<Omit<Data, "loaded">> {
   // 바탕화면 창은 런처와 따로라 설정을 직접 읽음
   const cfg = getConfig().note_searches.length ? getConfig() : await loadConfig();
@@ -69,16 +57,41 @@ export function CurriculumBoard() {
   const [pick, setPick] = useState<string | null>(() => { try { return localStorage.getItem(PICK_KEY); } catch { return null; } });
   const [openStage, setOpenStage] = useState<string | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
+  const [edit, setEdit] = useState<{ busy: boolean; err?: string }>({ busy: false }); // 상태·복습 저장 중/실패
   // 개념 노트 읽기 (단계의 개념 노트를 한 번에 읽고 그중 이 개념)
   const show = (search: NoteSearch, stage: Doc, c: Concept) => {
     const same = (x: Concept) => x.hubFile === c.hubFile && x.hubIndex === c.hubIndex && x.name === c.name;
-    setFocus({ search, stage, c, loading: true });
+    setFocus({ search, stage, c, loading: true }); setEdit({ busy: false });
     conceptDocs(search, stage)
       .then(ds => setFocus(f => f && same(f.c) ? { ...f, loading: false, doc: ds.find(d => d.concept && same(d.concept)) } : f))
       .catch(e => setFocus(f => f && same(f.c) ? { ...f, loading: false, error: String(e) } : f));
   };
   // 런처에서 그 개념의 공부 카드 열기
   const card = (x: Focus) => invoke("open_launcher", { action: `concept:${JSON.stringify({ id: x.search.id, file: x.stage.file, heading: x.stage.heading ?? "", name: x.c.name })}` });
+  // 상태·복습 기록: 런처와 같은 명령으로 노트를 고치고(허브 줄 note_task_state, 머리말 last_studied·next_review는 note_set_field),
+  // 성공하면 메모리의 데이터만 다시 계산해 화면·저장해 둔 결과에 반영 (15~30초 전체 읽기는 안 함)
+  const save = async (x: Focus, p: { status?: string; review?: string }, today: string) => {
+    const id = x.search.id, c = x.c;
+    setEdit({ busy: true });
+    try {
+      if (p.review && x.doc?.file) await invoke("note_set_field", { id, file: x.doc.file, key: "next_review", value: p.review });
+      if (p.status) await invoke("note_task_state", { id, file: c.hubFile, index: c.hubIndex, text: c.hubText, value: p.status });
+      const stamp = p.status !== "학습 전" && !!x.doc?.file;
+      if (stamp) await invoke("note_set_field", { id, file: x.doc!.file, key: "last_studied", value: today }).catch(() => {});
+      const r = applyConcept(data.fields, c, p);
+      const nd = { ...data, fields: r.fields, next: r.next };
+      setData(nd); saveSnap(nd);
+      const stage = r.fields.flatMap(f => f.stages).find(st => st.file === c.hubFile && conceptsOf(st).some(k => k.hubIndex === c.hubIndex));
+      setFocus(f => f && f.c.hubFile === c.hubFile && f.c.hubIndex === c.hubIndex ? { ...f, c: r.concept ?? f.c, stage: stage ?? f.stage,
+        doc: f.doc && { ...f.doc, meta: { ...f.doc.meta, ...(stamp ? { last: today } : {}), ...(p.review ? { review: p.review } : {}) } } } : f);
+      setEdit({ busy: false });
+    } catch (e) { setEdit({ busy: false, err: String(e) }); }
+  };
+  const setState = (x: Focus, value: string) => { if (value !== x.c.status) save(x, { status: value }, localDate()); };
+  const reviewed = (x: Focus) => {
+    const today = localDate(), last = x.doc?.meta.last;
+    save(x, { review: addDays(today, reviewGap(x.c.review ?? x.doc?.meta.review, last)), ...(x.c.status === "복습 필요" ? { status: "완료" } : {}) }, today);
+  };
   const focusHtml = useMemo(() => {
     const d = focus?.doc;
     if (!d) return "";
@@ -198,6 +211,13 @@ export function CurriculumBoard() {
           {focus.c.desc && <p className="dk-cu-desc">{focus.c.desc}</p>}
           {focus.loading ? empty("") : focus.error ? <p className="dk-cu-err">{focus.error}</p>
             : <article className="md dk-cu-md" dangerouslySetInnerHTML={{ __html: focusHtml }} />}
+          {focus.c.hubIndex >= 0 && <div className="dk-cu-state" role="group" aria-label="학습 상태">
+            {STATES.map(v => <button key={v} className={focus.c.status === v ? "on" : ""} disabled={edit.busy} onClick={() => setState(focus, v)}>{v}</button>)}
+            {focus.doc?.file && (focus.c.status === "복습 필요" || (focus.c.status === "완료" && !!focus.c.review && focus.c.review <= localDate())) &&
+              <button className="dk-btn" disabled={edit.busy} onClick={() => reviewed(focus)}>복습했어요</button>}
+            {edit.busy && <small>저장 중…</small>}
+          </div>}
+          {edit.err && <p className="dk-cu-err">{edit.err}</p>}
           <div className="dk-cu-acts">
             <button className="dk-btn primary" onClick={() => card(focus)}>공부 카드</button>
             {focus.doc?.file && <button className="dk-btn" onClick={() => obsidian(focus.doc!.file)}>Obsidian에서 열기</button>}

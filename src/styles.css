@@ -795,6 +795,12 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-cu-focus .dk-box-k .dk-x { margin-left: auto; }
 .dk-cu-desc { margin: 0; font-size: 12.5px; color: var(--muted); }
 .dk-cu-md { flex: 1; min-height: 0; overflow-y: auto; font-size: 13px; line-height: 1.6; padding-right: 4px; }
+.dk-cu-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dk-cu-state > button:not(.dk-btn) { padding: 3px 10px; border-radius: 7px; font-size: 11.5px; font-weight: 650; color: var(--muted); background: rgba(0,0,0,.28); border: 0; cursor: pointer; }
+.dk-cu-state > button.on { color: var(--accent-ink); background: var(--accent); }
+.dk-cu-state > button:disabled { opacity: .55; cursor: default; }
+.dk-cu-state .dk-btn { padding: 3px 10px; font-size: 11.5px; }
+.dk-cu-state small { color: var(--muted); font-size: 11px; }
 .dk-cu-acts { display: flex; gap: 8px; justify-content: flex-end; }
 .dk-cu-side, .dk-cu-side > section, .dk-cu-fields { min-width: 0; }
 .dk-cu-md { overflow-x: hidden; overflow-wrap: anywhere; }

@@ -437,6 +437,27 @@ export const addDays = (date: string, n: number) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+// 복습을 마친 뒤 다음 복습까지 간격(일): 지난 간격(복습일 - 마지막 공부일) 7일 미만 → 7, 7일 이상 → 21, 21일 이상 → 60
+export const reviewGap = (review?: string, last?: string) => {
+  const gap = review && last ? (Date.parse(review) - Date.parse(last)) / 86400000 : 0;
+  return gap >= 21 ? 60 : gap >= 7 ? 21 : 7;
+};
+// 허브 개념 줄을 note_task_state(Rust)와 같게 고친 결과: 체크 글자와 끝의 " · 상태" (복습일은 개념 노트라 reviews에)
+export function setConceptState(stage: Doc, c: Concept, p: { status?: string; review?: string }): Doc {
+  let body = stage.body, reviews = stage.reviews;
+  if (p.status) {
+    const mark = p.status === "완료" ? "x" : " ", rest = c.hubText.replace(/ · (학습 전|학습 중|복습 필요|완료)$/, "") + ` · ${p.status}`;
+    let n = 0;
+    body = body.split("\n").map(raw => {
+      const line = raw.replace(/\r$/, ""), m = line.match(TASK);
+      if (!m || (stage.taskBase ?? 0) + n++ !== c.hubIndex || m[2].trim() !== c.hubText) return raw;
+      const i = line.indexOf(m[2]);
+      return line.slice(0, i).replace(/\[[ xX]\]/, `[${mark}]`) + rest + raw.slice(line.length);
+    }).join("\n");
+  }
+  if (p.review && c.link) reviews = new Map(reviews).set(c.link.normalize("NFC"), p.review);
+  return { ...stage, body, ...(reviews ? { reviews } : {}) };
+}
 export function evidencePlan(crit: Criterion[], c: Criterion, d: Doc, today: string): { status?: string; hub?: string; review?: string } {
   const done = crit.map(x => x.done || x.index === c.index);
   const all = done.length > 0 && done.every(Boolean), checked = crit.some((x, i) => done[i] && /검증/.test(x.label));
@@ -445,12 +466,11 @@ export function evidencePlan(crit: Criterion[], c: Criterion, d: Doc, today: str
   const status = all ? "done" : checked ? "review" : "doing";
   // 끝낸 개념의 복습일에 다시 기록하면 = 복습함 → 다음 간격 (지난 간격 7일 → 21일 → 60일)
   const due = !!d.meta.review && d.meta.review <= today;
-  const gap = d.meta.review && d.meta.last ? (Date.parse(d.meta.review) - Date.parse(d.meta.last)) / 86400000 : 0;
   return {
     ...(rank(status) > rank(cur) ? { status } : {}),
     ...(d.concept && d.concept.hubIndex >= 0 && (all ? hub !== "완료" : hub === "학습 전" || !hub) ? { hub: all ? "완료" : "학습 중" } : {}),
     ...(all && cur !== "done" ? { review: addDays(today, 7) } : checked && !all && !d.meta.review ? { review: addDays(today, 1) }
-      : cur === "done" && due ? { review: addDays(today, gap >= 21 ? 60 : gap >= 7 ? 21 : 7) } : {}),
+      : cur === "done" && due ? { review: addDays(today, reviewGap(d.meta.review, d.meta.last)) } : {}),
   };
 }
 
