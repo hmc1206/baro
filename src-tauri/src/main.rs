@@ -223,7 +223,7 @@ fn main() {
                 window::apply(&w, false, true);
             }
             if let Ok(c) = config::load(&config_file(&h)) {
-                std::thread::spawn(move || { vault::scan(Path::new(&c.vault_dir)); vault::save(); });
+                cmd_ai::warm_notes(c); // Vault를 훑어 색인까지 만들어 두고 뜻 검색 모델을 올림
             }
             // 바탕화면 모드가 켜져 있었으면 바탕화면 창을 다시 깔기
             if desktop::is_on(&data_dir(&h)) { if let Err(e) = desktop::open(&h) { log::write(&format!("바탕화면 창 실패: {e}")); } }

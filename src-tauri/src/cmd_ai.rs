@@ -38,6 +38,11 @@ pub async fn ask_notes(id: u32, question: String, app: AppHandle) -> Result<Vec<
     }
     let vault = std::path::PathBuf::from(&c.vault_dir);
     if !vault.is_dir() { return Err(format!("Vault를 읽을 수 없어요. 외장 디스크 연결을 확인하세요.\n{}", c.vault_dir)); }
+    // 색인·검색하는 동안 답변 모델을 미리 올림 (모델 올리는 몇 초가 검색 시간과 겹침)
+    if c.ai_provider != "claude" {
+        let (u, m) = (c.ollama_url.trim_end_matches('/').to_string(), c.ollama_model.clone());
+        tauri::async_runtime::spawn(async move { ai::warm_chat(&u, &m).await });
+    }
     // 비밀번호 모음 폴더는 통째로 제외
     let skip: Vec<String> = c.note_searches.iter().filter(|n| n.kind == "passwords").map(|n| n.dir.clone()).collect();
     let skip = rag::skip_list(&skip);
@@ -60,6 +65,18 @@ pub async fn ask_notes(id: u32, question: String, app: AppHandle) -> Result<Vec<
     let sources = hits.iter().map(|h| rag::Source { title: h.title.clone(), file: h.file.clone() }).collect();
     tauri::async_runtime::spawn(ai::ask(app, c, id, rag::prompt(&question, &hits), None));
     Ok(sources)
+}
+
+// 앱을 켤 때: 노트 색인을 메모리에 만들고 뜻 검색 모델을 올려 둠 (첫 질문이 느리지 않게). Vault가 없으면 아무것도 안 함
+pub fn warm_notes(c: config::Config) {
+    let vault = std::path::PathBuf::from(&c.vault_dir);
+    if !vault.is_dir() { return; }
+    let skip = rag::skip_list(&c.note_searches.iter().filter(|n| n.kind == "passwords").map(|n| n.dir.clone()).collect::<Vec<_>>());
+    let url = c.ollama_url.trim_end_matches('/').to_string();
+    tauri::async_runtime::spawn(async move {
+        let _ = tauri::async_runtime::spawn_blocking(move || { rag::index(&vault, &skip); vault::save(); }).await;
+        if c.ai_provider != "claude" && embed::exists() && embed::count() > 0 { embed::warm(&url).await; }
+    });
 }
 
 // 노트 뜻 색인 만들기 (bge-m3): 없는 단락만 계산. 진행은 embed-progress, 끝나면 embed-done 이벤트. 돌려주는 값: 계산할 단락 수

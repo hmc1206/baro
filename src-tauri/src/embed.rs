@@ -125,11 +125,18 @@ fn unit(mut v: Vec<f32>) -> Vec<f32> {
     v
 }
 
+// 임베딩 모델을 미리 올림 (질문마다 올리고 내리지 않게 오래 둠)
+pub async fn warm(url: &str) {
+    let r = reqwest::Client::new().post(format!("{url}/api/embed")).timeout(std::time::Duration::from_secs(120))
+        .json(&json!({ "model": MODEL, "input": "", "keep_alive": crate::ai::KEEP_ALIVE })).send().await;
+    crate::log::warn("뜻 검색 모델 미리 올리기", r);
+}
+
 // Ollama /api/embed. 실패하면 Err (모델 없음·꺼짐)
 pub async fn embed(url: &str, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
     let res = reqwest::Client::new().post(format!("{url}/api/embed"))
         .timeout(std::time::Duration::from_secs(120))
-        .json(&json!({ "model": MODEL, "input": texts })).send().await
+        .json(&json!({ "model": MODEL, "input": texts, "keep_alive": crate::ai::KEEP_ALIVE })).send().await
         .map_err(|_| "Ollama에 연결하지 못했어요.".to_string())?;
     if res.status().as_u16() == 404 { return Err(format!("{MODEL} 모델이 없어요. 터미널에서 `ollama pull {MODEL}`")); }
     let v: Value = res.json().await.map_err(|e| e.to_string())?;
