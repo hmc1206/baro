@@ -9,6 +9,8 @@ pub const SERVICE: &str = "dev.hmc.baro";
 pub trait Store {
     fn get(&self, key: &str) -> Result<Option<String>, String>;
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
+    // 항목이 없어도 성공
+    fn delete(&self, key: &str) -> Result<(), String>;
 }
 
 // 실제 키체인. 설정을 자주 읽으므로 한 번 읽은 값(없음 포함)은 메모리에 둠 (키체인 호출·권한 창 최소화)
@@ -39,10 +41,19 @@ impl Store for Keychain {
         cache().get_or_insert_with(HashMap::new).insert(key.to_string(), Some(value.to_string()));
         Ok(())
     }
+    #[cfg(target_os = "macos")]
+    fn delete(&self, key: &str) -> Result<(), String> {
+        match entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => { cache().get_or_insert_with(HashMap::new).insert(key.to_string(), None); Ok(()) }
+            Err(e) => Err(e.to_string()),
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     fn get(&self, _key: &str) -> Result<Option<String>, String> { Err("키체인은 macOS에서만 지원해요".into()) }
     #[cfg(not(target_os = "macos"))]
     fn set(&self, _key: &str, _value: &str) -> Result<(), String> { Err("키체인은 macOS에서만 지원해요".into()) }
+    #[cfg(not(target_os = "macos"))]
+    fn delete(&self, _key: &str) -> Result<(), String> { Err("키체인은 macOS에서만 지원해요".into()) }
 }
 
 // 테스트용 메모리 저장소. fail이 true면 모든 호출이 실패
@@ -59,6 +70,11 @@ impl Store for Fake {
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         if self.fail.load(std::sync::atomic::Ordering::Relaxed) { return Err("fake 실패".into()); }
         self.map.lock().unwrap().insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<(), String> {
+        if self.fail.load(std::sync::atomic::Ordering::Relaxed) { return Err("fake 실패".into()); }
+        self.map.lock().unwrap().remove(key);
         Ok(())
     }
 }

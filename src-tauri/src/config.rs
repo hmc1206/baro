@@ -98,12 +98,50 @@ impl Default for Config {
     }
 }
 
-// 키체인으로 옮기는 비밀 목록: (키체인 account, 값). 이메일·이름이 비면 키를 만들 수 없어 제외
+// 같은 키를 쓰는 계정이 둘 이상인지 (키체인 항목 하나를 서로 덮어쓰게 됨)
+fn dup_keys(keys: impl Iterator<Item = String>) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    keys.filter(|k| !seen.insert(k.clone())).collect()
+}
+
+// 설정이 가리키는 키체인 account 전체 (중복 포함). 이메일·이름이 비면 키를 만들 수 없어 제외
+fn referenced_keys(c: &Config) -> Vec<String> {
+    let mut v = vec!["anthropic".to_string()];
+    v.extend(c.timetree_accounts.iter().filter(|a| !a.email.trim().is_empty()).map(|a| format!("timetree:{}", a.email.trim())));
+    v.extend(c.notion_accounts.iter().filter(|a| !a.name.trim().is_empty()).map(|a| format!("notion:{}", a.name.trim())));
+    v
+}
+
+// 키체인으로 옮기는 비밀 목록: (키체인 account, 값). 키가 겹치는 계정은 옮기지 않고 파일에 그대로 둠 (경고만 남김)
 fn secrets_mut(c: &mut Config) -> Vec<(String, &mut String)> {
+    let dups = dup_keys(referenced_keys(c).into_iter());
+    for k in &dups { crate::log::write(&format!("경고 같은 키의 계정이 여러 개라 키체인에 옮기지 않아요({})", kind_of(k))); }
     let mut v = vec![("anthropic".to_string(), &mut c.anthropic_api_key)];
     for a in c.timetree_accounts.iter_mut().filter(|a| !a.email.trim().is_empty()) { v.push((format!("timetree:{}", a.email.trim()), &mut a.password)); }
     for a in c.notion_accounts.iter_mut().filter(|a| !a.name.trim().is_empty()) { v.push((format!("notion:{}", a.name.trim()), &mut a.token)); }
+    v.retain(|(k, _)| !dups.contains(k));
     v
+}
+
+// 키체인에 Baro가 보관한 적 있는 account 목록 (비밀 아님). 설정에서 사라진 항목을 지우는 데 씀
+fn index_path(cfg: &Path) -> std::path::PathBuf { cfg.with_file_name("keychain-index.json") }
+
+// 설정에서 더는 가리키지 않는 키체인 항목을 지움. 지우기 실패한 키는 목록에 남겨 다음에 다시 시도
+// 중복으로 옮기지 않은 키도 '가리키는 키'에 들어 있어 지우지 않음
+fn cleanup_stale(cfg_path: &Path, c: &Config, s: &dyn Store) {
+    let ip = index_path(cfg_path);
+    let old: Vec<String> = std::fs::read(&ip).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let cur: std::collections::BTreeSet<String> = referenced_keys(c).into_iter().collect();
+    let mut next = cur.clone();
+    for k in old.iter().filter(|k| !cur.contains(*k)) {
+        match s.delete(k) {
+            Ok(()) => crate::log::write(&format!("안 쓰는 키체인 항목을 지웠어요({})", kind_of(k))),
+            Err(e) => { crate::log::write(&format!("실패 키체인 항목 지우기({}): {e}", kind_of(k))); next.insert(k.clone()); }
+        }
+    }
+    let next: Vec<String> = next.into_iter().collect();
+    if next == old { return; }
+    if let Some(b) = crate::log::warn("키체인 목록 직렬화", serde_json::to_vec(&next)) { crate::log::warn("키체인 목록 저장", write_atomic(&ip, &b)); }
 }
 
 // 로그에는 비밀 종류만 남김 (이메일·값은 남기지 않음)
@@ -134,8 +172,14 @@ fn resolve(c: &mut Config, s: &dyn Store) {
 
 // 임시 파일에 쓰고 이름을 바꿈 → 도중에 꺼져도 설정 파일이 반쯤 쓰이지 않음
 fn write_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, b)?;
+    // 비밀이 들어갈 수 있어 본인만 읽고 쓰게 (0600). 임시 파일이 이미 있어도 모드를 다시 맞춤
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(b)?;
+    drop(f);
     std::fs::rename(&tmp, path).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })
 }
 
@@ -184,6 +228,7 @@ pub fn load_with(path: &Path, s: &dyn Store) -> Result<Config, String> {
         }
     }
     resolve(&mut c, s);
+    cleanup_stale(path, &c, s);
     Ok(c)
 }
 
@@ -199,7 +244,9 @@ pub fn save(path: &Path, c: &Config) -> Result<(), String> { save_with(path, c, 
 pub fn save_with(path: &Path, c: &Config, s: &dyn Store) -> Result<(), String> {
     // 직렬화에 실패해도 빈 파일로 덮어쓰지 않음
     let b = serde_json::to_vec_pretty(&externalize(c, s)).map_err(|e| format!("설정을 저장하지 못했어요: {e}"))?;
-    write_atomic(path, &b).map_err(|e| e.to_string())
+    write_atomic(path, &b).map_err(|e| e.to_string())?;
+    cleanup_stale(path, c, s);
+    Ok(())
 }
 
 // 지금 있는 기능(고정 기능 + 노트 검색 + 검색어 없는 퀵링크)의 단축키. 저장된 값이 없으면 기본값
@@ -319,6 +366,62 @@ mod tests {
         assert_eq!((pc.notion_accounts, pc.timetree_accounts), (1, 1));
     }
 
+    #[test]
+    fn written_file_is_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = tmp("mode");
+        // 임시 파일이 0644로 남아 있어도 결과는 0600
+        std::fs::write(p.with_extension("json.tmp"), b"x").unwrap();
+        std::fs::set_permissions(p.with_extension("json.tmp"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic(&p, b"{}").unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        save_with(&p, &with_secrets(), &Fake::default()).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn removes_stale_items_but_keeps_referenced() {
+        let p = tmp("stale");
+        let s = Fake::default();
+        let mut c = with_secrets();
+        c.notion_accounts.push(NotionAccount { name: "old".into(), token: "tok2".into(), ..Default::default() });
+        save_with(&p, &c, &s).unwrap();
+        assert!(s.map.lock().unwrap().contains_key("notion:old"));
+        // 계정 삭제 + 이메일 변경 → 옛 항목 정리, 남은 계정 항목은 유지
+        c.notion_accounts.truncate(1);
+        c.timetree_accounts[0].email = "new@b.c".into();
+        save_with(&p, &c, &s).unwrap();
+        {
+            let m = s.map.lock().unwrap();
+            assert!(!m.contains_key("notion:old") && !m.contains_key("timetree:a@b.c"));
+            assert!(m.contains_key("notion:work") && m.contains_key("timetree:new@b.c") && m.contains_key("anthropic"));
+        }
+        // 지우기 실패하면 목록에 남겨 다음에 재시도
+        c.notion_accounts.clear();
+        s.fail.store(true, std::sync::atomic::Ordering::Relaxed);
+        save_with(&p, &c, &s).unwrap();
+        assert!(s.map.lock().unwrap().contains_key("notion:work"));
+        s.fail.store(false, std::sync::atomic::Ordering::Relaxed);
+        load_with(&p, &s).unwrap();
+        assert!(!s.map.lock().unwrap().contains_key("notion:work"));
+    }
+
+    #[test]
+    fn duplicate_notion_names_stay_plain_and_are_not_deleted() {
+        let p = tmp("dup");
+        let s = Fake::default();
+        let mut c = with_secrets();
+        c.notion_accounts.push(NotionAccount { name: "work".into(), token: "tok2".into(), ..Default::default() });
+        c.notion_accounts.push(NotionAccount { name: "solo".into(), token: "tok3".into(), ..Default::default() });
+        save_with(&p, &c, &s).unwrap();
+        let file = std::fs::read_to_string(&p).unwrap();
+        assert!(file.contains("tok1") && file.contains("tok2") && !file.contains("tok3"));
+        assert!(!s.map.lock().unwrap().contains_key("notion:work"));
+        assert_eq!(s.map.lock().unwrap().get("notion:solo").map(String::as_str), Some("tok3"));
+        // 다시 읽어도 두 토큰이 섞이지 않음
+        let back = load_with(&p, &s).unwrap();
+        assert_eq!((back.notion_accounts[0].token.as_str(), back.notion_accounts[1].token.as_str()), ("tok1", "tok2"));
+    }
 
     use tauri_plugin_global_shortcut::Shortcut;
 
