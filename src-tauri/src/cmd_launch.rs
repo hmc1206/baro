@@ -98,6 +98,12 @@ pub async fn file_preview(path: String, app: AppHandle) -> Result<system::FilePr
     tauri::async_runtime::spawn_blocking(move || system::file_preview(&path, &tmp)).await.map_err(|e| e.to_string())?
 }
 
+// 목록 줄에 보일 크기·수정 시각 (없는 파일은 null)
+#[tauri::command]
+pub async fn file_stats(paths: Vec<String>) -> Vec<Option<system::FileStat>> {
+    tauri::async_runtime::spawn_blocking(move || system::file_stats(&paths)).await.unwrap_or_default()
+}
+
 // 파일 찾기 화면, 검색어 없을 때: 최근 바뀐 파일. 화면에는 종류별로 몇 개씩만 보이니 노트가 많아도 다른 종류가 밀려나지 않게 넉넉히
 #[tauri::command]
 pub async fn files_recent() -> Vec<String> {

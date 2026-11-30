@@ -162,15 +162,86 @@ fn mdfind_name(q: &str, roots: &[std::path::PathBuf], n: usize) -> Vec<String> {
 }
 
 // 파일 찾기 화면 오른쪽 미리보기. 글 파일은 앞부분 글자, 그 밖(이미지·PDF·영상·문서)은 Quick Look 썸네일, 폴더는 안의 이름들
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Clone)]
 pub struct FilePreview { pub kind: &'static str, pub text: String, pub image: String, pub size: u64, pub modified: u64, pub truncated: bool }
 
 const TEXT_MAX: usize = 64 * 1024;
 
+// 확장자로 읽는 방법 고르기: macOS textutil로 글을 뽑는 문서 / 그 밖
+pub fn is_textutil_ext(path: &str) -> bool {
+    let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    path.contains('.') && matches!(ext.as_str(), "doc" | "docx" | "rtf" | "odt" | "html" | "htm")
+}
+
+// 앞 max_lines줄, max_chars글자까지만 (글자 단위로 잘라 한글이 깨지지 않게). 잘렸으면 true
+pub fn truncate_text(s: &str, max_lines: usize, max_chars: usize) -> (String, bool) {
+    let mut out = String::new();
+    let (mut lines, mut chars) = (0, 0);
+    for line in s.split_inclusive('\n') {
+        if lines >= max_lines { return (out, true); }
+        for c in line.chars() {
+            if chars >= max_chars { return (out, true); }
+            out.push(c);
+            chars += 1;
+        }
+        lines += 1;
+    }
+    (out, false)
+}
+
+// 바깥 프로그램을 시간 제한 안에서 실행: 넘기면 죽이고 None. 표준 출력을 돌려줌 (경로는 인자로 따로 넘겨 셸을 거치지 않음)
+fn run_timeout(mut cmd: Command, secs: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || { let mut v = Vec::new(); let _ = out.by_ref().take(8 * 1024 * 1024).read_to_end(&mut v); v });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return if st.success() { reader.join().ok() } else { None },
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(30)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+        }
+    }
+}
+
+// 같은 파일(경로+수정 시각)은 다시 만들지 않음: 최근 64개
+type PreviewCache = std::sync::Mutex<Vec<((String, u64), FilePreview)>>;
+fn preview_cache() -> &'static PreviewCache {
+    static C: std::sync::OnceLock<PreviewCache> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
 pub fn file_preview(path: &str, tmp: &std::path::Path) -> Result<FilePreview, String> {
-    use base64::Engine;
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let key = (path.to_string(), modified);
+    {
+        let mut c = preview_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(i) = c.iter().position(|(k, _)| *k == key) { let hit = c.remove(i); let p = hit.1.clone(); c.push(hit); return Ok(p); }
+    }
+    let p = build_preview(path, tmp, &meta, modified)?;
+    if p.kind != "none" { // 못 만든 결과는 기억하지 않음 (다시 눌러 보면 될 수도 있으니)
+        let mut c = preview_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        c.push((key, p.clone()));
+        if c.len() > 64 { c.remove(0); }
+    }
+    Ok(p)
+}
+
+// 목록 줄에 보일 크기와 수정 시각 (초)
+#[derive(serde::Serialize)]
+pub struct FileStat { pub size: u64, pub modified: u64 }
+
+pub fn file_stats(paths: &[String]) -> Vec<Option<FileStat>> {
+    paths.iter().map(|p| std::fs::metadata(p).ok().map(|m| FileStat {
+        size: m.len(),
+        modified: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0),
+    })).collect()
+}
+
+fn build_preview(path: &str, tmp: &std::path::Path, meta: &std::fs::Metadata, modified: u64) -> Result<FilePreview, String> {
+    use base64::Engine;
     let mut p = FilePreview { kind: "none", text: String::new(), image: String::new(), size: meta.len(), modified, truncated: false };
     if meta.is_dir() {
         let mut names: Vec<String> = std::fs::read_dir(path).map_err(|e| e.to_string())?.flatten()
@@ -182,6 +253,15 @@ pub fn file_preview(path: &str, tmp: &std::path::Path) -> Result<FilePreview, St
         p.kind = "dir";
         p.text = names.join("\n");
         return Ok(p);
+    }
+    // 워드·RTF·HTML 등: macOS textutil로 글만 뽑기 (실패하면 아래 썸네일로)
+    if is_textutil_ext(path) && meta.len() < 50 * 1024 * 1024 {
+        let mut c = Command::new("textutil");
+        c.args(["-convert", "txt", "-stdout"]).arg(path);
+        if let Some(out) = run_timeout(c, 5) {
+            let (t, cut) = truncate_text(String::from_utf8_lossy(&out).trim(), 60, 4000);
+            if !t.trim().is_empty() { p.kind = "text"; p.text = t; p.truncated = cut; return Ok(p); }
+        }
     }
     // 앞 64KB에 NUL이 없고 UTF-8이면 글 파일 (끝에서 잘린 글자는 버림)
     let mut buf = vec![0u8; TEXT_MAX.min(meta.len() as usize)];
@@ -202,8 +282,9 @@ pub fn file_preview(path: &str, tmp: &std::path::Path) -> Result<FilePreview, St
     // Quick Look 썸네일 (파일마다 임시 폴더를 따로 써서 동시에 불려도 섞이지 않게)
     let out = tmp.join(format!("ql-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let _ = Command::new("qlmanage").args(["-t", "-s", "900", "-o"]).arg(&out).arg(path)
-        .stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let mut c = Command::new("qlmanage");
+    c.args(["-t", "-s", "800", "-o"]).arg(&out).arg(path);
+    let _ = run_timeout(c, 5);
     let png = std::fs::read_dir(&out).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|f| f.extension().is_some_and(|x| x == "png")));
     if let Some(bytes) = png.and_then(|f| std::fs::read(f).ok()) {
         p.kind = "image";
@@ -211,4 +292,30 @@ pub fn file_preview(path: &str, tmp: &std::path::Path) -> Result<FilePreview, St
     }
     let _ = std::fs::remove_dir_all(&out);
     Ok(p)
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn textutil_ext_by_extension() {
+        assert!(is_textutil_ext("/a/b/보고서.DOCX"));
+        assert!(is_textutil_ext("/a/x.rtf"));
+        assert!(!is_textutil_ext("/a/x.pdf"));
+        assert!(!is_textutil_ext("/a/docx")); // 확장자가 아니라 이름
+    }
+
+    #[test]
+    fn truncate_by_lines_and_chars() {
+        assert_eq!(truncate_text("a\nb\nc\n", 2, 100), ("a\nb\n".to_string(), true));
+        assert_eq!(truncate_text("가나다라", 10, 2), ("가나".to_string(), true));
+        assert_eq!(truncate_text("짧다", 10, 100), ("짧다".to_string(), false));
+    }
+
+    #[test]
+    fn stats_of_missing_file_is_none() {
+        let v = file_stats(&["/nonexistent/baro-x".to_string()]);
+        assert!(v[0].is_none());
+    }
 }

@@ -2,8 +2,9 @@
 // 왼쪽 = 한 달 달력(날짜를 누르면 그날로), 오른쪽 = 다음 할 일 · 그날 순서, 아래 = 요약 · 시간 정해진 일정 · 밀린 일 · 다가오는 일
 import { type ReactNode, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { type CalDb, type CalEvent, appUrl, isTimetree, timeOf } from "../app/calendar";
 import { TodoDetail } from "./TodoDetail";
+import { AttChips, AttSearch, useTodoFiles } from "./TodoFiles";
+import { type CalDb, type CalEvent, appUrl, isTimetree, timeOf } from "../app/calendar";
 
 const md = (s: string) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
 const openNotion = (e: CalEvent) => invoke("open_url", { url: appUrl(e) });
@@ -14,6 +15,10 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
   setDay: (d: string) => void; addInput: ReactNode; calendar: ReactNode;
 }) {
   const done = list.length - left;
+  const files = useTodoFiles(cur && !list.includes(cur) ? [...list, cur] : list);
+  const [attOpen, setAttOpen] = useState(false);
+  useEffect(() => setAttOpen(false), [cur?.id]);
+  const curFiles = cur ? files.map[cur.id] ?? [] : [];
   // 밀린 일 칸: 이미 그날 순서에 들어 있는 것은 빼고 (오늘을 보면 밀린 일이 순서 맨 위에 있음)
   const late = lateAll.filter(e => !list.includes(e));
   const canDone = (e: CalEvent) => e.done !== null && !!dbOf(e)?.done_prop;
@@ -52,6 +57,11 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
             <button className="dk-btn" onClick={() => openNotion(cur)}>{isTimetree(cur) ? "TimeTree에서 열기" : "노션에서 열기"}</button>
             {list.length > 1 && <button className="dk-link" onClick={() => setAt((pos + 1) % list.length)}>나중에</button>}
           </div>
+          <div className="dk-att">
+            <AttChips files={curFiles} onRemove={p => files.remove(cur.id, p)} />
+            {!attOpen && <button className="dk-att-add" onClick={() => setAttOpen(true)} title="파일 찾기로 이 할 일에 파일을 연결해요 (이 Mac에만 저장)">＋ 파일 연결</button>}
+          </div>
+          {attOpen && <AttSearch linked={curFiles.map(f => f.path)} onPick={p => files.add(cur.id, p)} onClose={() => setAttOpen(false)} />}
           {!isTimetree(cur) && <TodoDetail ev={cur} onOpen={() => openNotion(cur)} />}
         </> : <h2 className="dk-none">{rel} 할 일이 없어요</h2>}
       </section>
@@ -91,6 +101,7 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
               <span className="dk-tag">{tag(e, i)}</span>
               <i style={{ background: e.color || "var(--accent)" }} />
               <span className="dk-lt">{e.title}</span>
+              {!!files.map[e.id]?.length && <span className="dk-att-n" title={`연결된 파일 ${files.map[e.id].length}개`}>📎{files.map[e.id].length}</span>}
               <span className="dk-lm">{e.account} · {e.db}</span>
               <button className="dk-mini" onClick={ev => { ev.stopPropagation(); openNotion(e); }}>열기</button>
               <button className="dk-check" disabled={!canDone(e)} title={e.done ? "완료 취소" : "완료"} onClick={ev => { ev.stopPropagation(); toggleDone(e); }}>{e.done ? "✓" : ""}</button>

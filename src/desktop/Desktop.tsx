@@ -13,6 +13,7 @@ import { shortDir } from "../app/filekinds";
 import { type Doc, loadDocs, rank } from "../notes";
 import { Panel } from "./Panel";
 import { TodoBoard } from "./TodoBoard";
+import { AttChips, useTodoFiles } from "./TodoFiles";
 import { CurriculumBoard } from "./CurriculumBoard";
 import { AiPanel, CalendarPanel, ClipPanel, FilesPanel, MemoPanel, NotesPanel, WindowPanel } from "./panels";
 import { type Area, type Layout, type PanelId, type Rect, PANELS, fit, reserve, restore, settle } from "./layout";
@@ -171,6 +172,7 @@ export function Desktop() {
   const list = dayList(data.events, day, today);
   const pos = Math.max(0, Math.min(at, list.length - 1));
   const cur = list[pos];
+  const heroFiles = useTodoFiles(cur ? [cur] : []).map[cur?.id ?? ""] ?? [];
   // 지금 할 일 제목과 맞는 노트 (그래프에서 진하게). 없으면 전부 같은 밝기
   const related = useMemo(() => {
     const hit = cur ? rank(vault, cur.title).slice(0, 40) : [];
@@ -299,6 +301,7 @@ export function Desktop() {
                 {cur.done !== null && dbOf(cur)?.done_prop && <button className="dk-btn primary" onClick={() => toggleDone(cur)}>{cur.done ? "완료 취소" : "완료 →"}</button>}
                 <button className="dk-btn" onClick={() => invoke("open_url", { url: appUrl(cur) })}>{isTimetree(cur) ? "TimeTree에서 열기" : "노션에서 열기"}</button>
               </div>
+              {!!heroFiles.length && <div className="dk-att ro"><AttChips files={heroFiles} /></div>}
               {list.length > 1 && <div className="dk-pager">{list.map((e, i) => <button key={e.id} className={i === pos ? "on" : ""} onClick={() => setAt(i)} title={e.title} />)}</div>}
             </> : <div className="dk-hero"><h1 className="dk-none">{rel} 할 일이 없어요</h1><span className="dk-meta">아래에 적으면 노션에 바로 추가돼요</span></div>}
           </article>}

@@ -17,6 +17,7 @@ mod news;
 mod notion;
 mod secret;
 mod timetree;
+mod todo_files;
 mod desktop;
 mod rag;
 mod search;
@@ -276,7 +277,8 @@ fn main() {
             if *app.state::<AppState>().suspended.lock().unwrap_or_else(std::sync::PoisonError::into_inner) { register_hotkeys(app); }
         })
         .invoke_handler(tauri::generate_handler![cmd_window::log_error, cmd_launch::search, cmd_launch::apps, cmd_launch::icon, cmd_launch::launch, cmd_launch::open_path, cmd_launch::reveal,
-            cmd_launch::files_wide, cmd_launch::files_recent, cmd_launch::file_preview, cmd_launch::open_url, cmd_launch::hide, cmd_launch::files,
+            todo_files::todo_files, todo_files::todo_file_add, todo_files::todo_file_remove,
+            cmd_launch::files_wide, cmd_launch::files_recent, cmd_launch::file_preview, cmd_launch::file_stats, cmd_launch::open_url, cmd_launch::hide, cmd_launch::files,
             cmd_config::get_config, cmd_launch::open_config, cmd_launch::system_cmd, cmd_launch::paste, cmd_launch::window_layout, cmd_ai::ask_ai,
             cmd_ai::ask_notes, cmd_ai::notes_embed_build, cmd_ai::save_ai, cmd_launch::permissions, cmd_launch::open_settings, cmd_config::ext_list,
             cmd_config::ext_run, cmd_config::store_list, cmd_config::store_install, cmd_config::store_uninstall, cmd_config::get_hotkeys, cmd_config::set_hotkey,

@@ -815,6 +815,27 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-cu-md { overflow-x: hidden; overflow-wrap: anywhere; }
 .dk-cu-md pre { max-width: 100%; overflow-x: auto; white-space: pre; }
 .dk-cu-md img, .dk-cu-md table { max-width: 100%; }
+
+/* 할 일에 연결한 파일 (.dk-att*) */
+.dk-att { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; pointer-events: auto; }
+.dk-att.ro { justify-content: center; margin-top: 8px; }
+.dk-att-chip { display: inline-flex; align-items: center; max-width: 220px; border-radius: 9px; background: rgba(8,20,20,.5); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; }
+.dk-att-chip:hover { background: rgba(20,40,40,.7); }
+.dk-att-chip.gone { opacity: .45; }
+.dk-att-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 8px; color: var(--text); font: inherit; cursor: pointer; }
+.dk-att-open:disabled { cursor: default; text-decoration: line-through; }
+.dk-att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-att-x { padding: 4px 7px 4px 2px; color: var(--muted); font-size: 10px; cursor: pointer; } .dk-att-x:hover { color: var(--text); }
+.dk-att-add { padding: 4px 9px; border-radius: 9px; font-size: 12px; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; } .dk-att-add:hover { color: var(--text); background: rgba(255,255,255,.07); }
+.dk-att-n { flex: none; font-size: 11.5px; color: var(--muted); }
+.dk-att-search { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.dk-att-res { list-style: none; padding: 0; margin: 0; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.dk-att-res li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 9px; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
+.dk-att-res li.on { background: rgba(160,220,205,.14); }
+.dk-att-res li.has { opacity: .55; }
+.dk-att-res li small { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.dk-att-res li.dk-att-none { color: var(--muted); cursor: default; }
+
 /* 할 일 세부사항 (.dk-detail-*) */
 .dk-detail-box { margin-top: 12px; pointer-events: auto; text-align: left; }
 .dk-detail-k { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
@@ -827,3 +848,26 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-detail-empty, .dk-detail-note { margin: 0; font-size: 12px; color: var(--muted); }
 .dk-detail-err { margin: 6px 0 0; font-size: 12px; color: #ff8a80; }
 
+/* 파일 연결 큰 팝업 (.dk-pick*) */
+.dk-pick-back { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; background: rgba(2,10,10,.45); }
+.dk-pick { position: relative; width: min(900px, calc(100vw - 48px)); height: min(620px, calc(100vh - 200px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: hidden; background: rgba(14,26,26,.97); animation: dk-in .14s ease-out; }
+.dk-pick > .dk-pick-q { flex: none; font-size: 14px; padding: 10px 12px; }
+.dk-pick-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 12px; }
+.dk-pick-res { list-style: none; margin: 0; padding: 0 4px 0 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.dk-pick-res li { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 10px; font-size: 12.5px; cursor: pointer; }
+.dk-pick-res li.on { background: rgba(160,220,205,.14); }
+.dk-pick-res li.has { opacity: .6; }
+.dk-pick-ext { flex: none; width: 38px; padding: 3px 0; border-radius: 6px; text-align: center; font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--accent-hi); background: var(--tile); box-shadow: inset 0 0 0 1px var(--line); }
+.dk-pick-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dk-pick-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.dk-pick-side { flex: none; text-align: right; color: var(--muted); font-size: 10.5px; line-height: 1.35; }
+.dk-pick-side b { color: var(--accent-hi); font-weight: 600; }
+.dk-pick-res li.dk-pick-none { display: block; color: var(--muted); cursor: default; }
+.dk-pick-prev { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 12px; background: rgba(8,20,20,.5); box-shadow: inset 0 0 0 1px var(--line); }
+.dk-pick-text { flex: 1; margin: 0; padding: 12px; overflow: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.dk-pick-thumb { flex: 1; min-height: 0; width: 100%; object-fit: contain; padding: 8px; }
+.dk-pick-hint { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.dk-pick-skel { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.dk-pick-skel i { height: 10px; border-radius: 5px; background: rgba(160,220,205,.12); animation: dk-pick-pulse 1.1s ease-in-out infinite; }
+.dk-pick-skel i:nth-child(2) { width: 80%; } .dk-pick-skel i:nth-child(3) { width: 90%; } .dk-pick-skel i:nth-child(4) { width: 55%; }
+@keyframes dk-pick-pulse { 50% { opacity: .35; } }
