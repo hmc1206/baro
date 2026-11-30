@@ -1,6 +1,6 @@
 // 바탕화면 "할 일" 화면: 그날 계획 전체를 카드 격자로
 // 왼쪽 = 한 달 달력(날짜를 누르면 그날로), 오른쪽 = 다음 할 일 · 그날 순서, 아래 = 요약 · 시간 정해진 일정 · 밀린 일 · 다가오는 일
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { type CalDb, type CalEvent, appUrl, isTimetree, timeOf } from "../app/calendar";
 
@@ -18,6 +18,22 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
   const canDone = (e: CalEvent) => e.done !== null && !!dbOf(e)?.done_prop;
   const timed = list.filter(e => e.start.length > 10).sort((a, b) => a.start.localeCompare(b.start));
   const nowHm = new Date().toTimeString().slice(0, 5);
+  // 요약 숫자를 누르면 그 목록을 카드 위에 펼침 (같은 숫자를 다시 누르거나 ✕·Esc로 닫음)
+  const [peek, setPeek] = useState<"left" | "done" | "late" | null>(null);
+  useEffect(() => {
+    if (!peek) return;
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.stopPropagation(); setPeek(null); } };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [peek]);
+  const peekList = peek === "left" ? list.filter(e => !e.done) : peek === "done" ? list.filter(e => e.done) : peek === "late" ? lateAll : [];
+  const peekName = { left: "남은 일", done: "완료한 일", late: "밀린 일" };
+  // 목록에서 누르면: 그날 순서에 있으면 "다음 할 일"로, 아니면(다른 날 밀린 일) 그 날짜로
+  const pick = (e: CalEvent) => { const i = list.indexOf(e); if (i >= 0) setAt(i); else setDay(e.start.slice(0, 10)); setPeek(null); };
+  const stat = (k: "left" | "done" | "late", n: number, label: string, warn = false) => (
+    <button className={[warn && "warn", peek === k && "on"].filter(Boolean).join(" ")} onClick={() => setPeek(p => p === k ? null : k)} title={`${label} 목록 보기`}>
+      <b>{n}</b><span>{label}</span>
+    </button>);
   const tag = (e: CalEvent, i: number) => i === pos ? "지금" : i === pos + 1 ? "다음" : e.start.slice(0, 10) < today ? "밀림" : timeOf(e);
   return (
     <main className="dk-board">
@@ -42,10 +58,25 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
       <section className="dk-sum dk-glass">
         <div className="dk-box-k"><b>{rel} 요약</b></div>
         <div className="dk-stats">
-          <div><b>{left}</b><span>남은 일</span></div>
-          <div><b>{done}</b><span>완료</span></div>
-          <div className={lateAll.length ? "warn" : ""}><b>{lateAll.length}</b><span>밀린 일</span></div>
+          {stat("left", left, "남은 일")}
+          {stat("done", done, "완료")}
+          {stat("late", lateAll.length, "밀린 일", lateAll.length > 0)}
         </div>
+        {peek && <div className="dk-sum-list">
+          <div className="dk-box-k"><b>{rel !== "오늘" && peek !== "late" ? `${rel} ` : ""}{peekName[peek]}</b><em>{peekList.length}</em>
+            <button className="dk-x" onClick={() => setPeek(null)} title="닫기 (Esc)">✕</button></div>
+          <ul className="dk-rows small">
+            {peekList.map(e => (
+              <li key={e.id} className={e.done ? "done" : ""} onClick={() => pick(e)}>
+                <i style={{ background: e.color || "var(--accent)" }} />
+                <span className="dk-lt">{e.title}</span>
+                <span className="dk-lm">{peek === "late" ? `${md(e.start)}부터 · ` : ""}{e.account} · {e.db}</span>
+                <button className="dk-mini" onClick={ev => { ev.stopPropagation(); openNotion(e); }}>열기</button>
+              </li>
+            ))}
+            {!peekList.length && <li className="dk-blank">{peek === "done" ? "아직 끝낸 일이 없어요" : peek === "late" ? "밀린 일이 없어요" : "남은 일이 없어요"}</li>}
+          </ul>
+        </div>}
         <div className="dk-bar"><i style={{ width: `${list.length ? (done / list.length) * 100 : 0}%` }} /></div>
       </section>
 

@@ -593,10 +593,19 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-link { padding: 8px 6px; font-size: 13px; color: var(--muted); } .dk-link:hover { color: var(--text); }
 /* 요약 숫자 */
 .dk-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: 1; }
-.dk-stats div { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--tile); }
+.dk-stats > button { font: inherit; color: inherit; border: 1px solid transparent; text-align: left; cursor: pointer; transition: background-color .15s, border-color .15s; }
+.dk-stats > button:hover { background: rgba(160,220,205,.12); } .dk-stats > button.on { border-color: var(--accent); }
+.dk-stats div, .dk-stats > button { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--tile); }
 .dk-stats b { font-size: 26px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .dk-stats span { font-size: 11px; color: var(--muted); }
 .dk-stats .warn b { color: #FF9A90; }
+/* 요약 숫자를 누르면 카드 위로 펼치는 목록 */
+.dk-sum-list { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px;
+  background: rgba(14,28,28,.96); border: 1px solid rgba(160,220,205,.14); box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+.dk-sum-list .dk-box-k { align-items: center; } .dk-sum-list .dk-box-k em { margin-left: auto; } .dk-sum-list .dk-x { margin-left: 4px; }
+.dk-sum-list .dk-rows { max-height: 40vh; }
+.dk-sum-list .dk-rows li i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.dk-sum-list .dk-rows li.done .dk-lt { text-decoration: line-through; opacity: .6; }
 .dk-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
 .dk-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-hi)); transition: width .4s ease; }
 /* 줄 목록 (순서·밀린 일·다가오는 일) */
