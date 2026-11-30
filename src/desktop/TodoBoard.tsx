@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { type CalDb, type CalEvent, appUrl, isTimetree, timeOf } from "../app/calendar";
+import { TodoDetail } from "./TodoDetail";
 
 const md = (s: string) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
 const openNotion = (e: CalEvent) => invoke("open_url", { url: appUrl(e) });
@@ -51,6 +52,7 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
             <button className="dk-btn" onClick={() => openNotion(cur)}>{isTimetree(cur) ? "TimeTree에서 열기" : "노션에서 열기"}</button>
             {list.length > 1 && <button className="dk-link" onClick={() => setAt((pos + 1) % list.length)}>나중에</button>}
           </div>
+          {!isTimetree(cur) && <TodoDetail ev={cur} onOpen={() => openNotion(cur)} />}
         </> : <h2 className="dk-none">{rel} 할 일이 없어요</h2>}
       </section>
 

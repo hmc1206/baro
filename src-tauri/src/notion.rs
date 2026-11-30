@@ -240,6 +240,126 @@ pub async fn find_db(accts: &[NotionAccount], id: &str) -> Result<Db, String> {
     dbs.into_iter().find(|d| d.id == id).ok_or_else(|| "그 DB를 찾을 수 없어요".into())
 }
 
+// ── 할 일 세부사항 = 노션 페이지 본문 ────────────────────────────────
+// 글로 되돌릴 수 있는 블록(문단·목록·할 일·제목·인용·구분선)만 다룸. 그 밖의 것이 하나라도 있으면 읽기 전용
+#[derive(Serialize)]
+pub struct PageText { pub text: String, pub editable: bool }
+
+// 글 한 줄 → (블록 종류, 내용). 위 변환의 반대
+fn parse_line(line: &str) -> (&'static str, &str, Option<bool>) {
+    if line == "---" { return ("divider", "", None); }
+    if let Some(r) = line.strip_prefix("- [ ] ") { return ("to_do", r, Some(false)); }
+    if let Some(r) = line.strip_prefix("- [x] ") { return ("to_do", r, Some(true)); }
+    if let Some(r) = line.strip_prefix("- ") { return ("bulleted_list_item", r, None); }
+    if let Some(r) = line.strip_prefix("### ") { return ("heading_3", r, None); }
+    if let Some(r) = line.strip_prefix("## ") { return ("heading_2", r, None); }
+    if let Some(r) = line.strip_prefix("# ") { return ("heading_1", r, None); }
+    if let Some(r) = line.strip_prefix("> ") { return ("quote", r, None); }
+    let d = line.chars().take_while(char::is_ascii_digit).count();
+    if d > 0 { if let Some(r) = line[d..].strip_prefix(". ") { return ("numbered_list_item", r, None); } }
+    ("paragraph", line, None)
+}
+
+// 노션 rich_text는 한 덩어리 2000자까지라 길면 나눔
+fn rich(text: &str) -> Vec<Value> {
+    let chars: Vec<char> = text.chars().collect();
+    chars.chunks(2000).map(|c| json!({ "type": "text", "text": { "content": c.iter().collect::<String>() } })).collect()
+}
+
+pub fn text_to_blocks(text: &str) -> Vec<Value> {
+    let text = text.replace('\r', "");
+    let text = text.trim_end_matches('\n');
+    if text.is_empty() { return vec![]; }
+    text.split('\n').map(|line| {
+        let (kind, body, checked) = parse_line(line);
+        if kind == "divider" { return json!({ "object": "block", "type": "divider", "divider": {} }); }
+        let mut inner = json!({ "rich_text": rich(body) });
+        if let Some(c) = checked { inner["checked"] = json!(c); }
+        json!({ "object": "block", "type": kind, kind: inner })
+    }).collect()
+}
+
+// 서식(굵게·링크·멘션 등)이나 줄바꿈이 있으면 글로 바꿀 때 잃으므로 false
+fn rich_plain_ok(rt: &Value) -> bool {
+    let Some(a) = rt.as_array() else { return false };
+    a.iter().all(|t| {
+        t["type"] == "text" && t["text"]["link"].is_null()
+            && !t["plain_text"].as_str().unwrap_or("").contains('\n')
+            && ["bold", "italic", "strikethrough", "underline", "code"].iter().all(|k| t["annotations"][k] != true)
+            && t["annotations"]["color"].as_str().is_none_or(|c| c == "default")
+    })
+}
+
+// 블록들 → (글, 안전하게 고칠 수 있는지)
+pub fn blocks_to_text(blocks: &[Value]) -> (String, bool) {
+    let mut ok = true;
+    let mut lines = vec![];
+    for b in blocks {
+        let kind = b["type"].as_str().unwrap_or("");
+        if b["has_children"] == true { ok = false; }
+        let line = match kind {
+            "divider" => "---".to_string(),
+            "paragraph" | "bulleted_list_item" | "numbered_list_item" | "to_do" | "heading_1" | "heading_2" | "heading_3" | "quote" => {
+                let inner = &b[kind];
+                if !rich_plain_ok(&inner["rich_text"]) || inner["is_toggleable"] == true || inner["color"].as_str().is_some_and(|c| c != "default") { ok = false; }
+                let t = plain(&inner["rich_text"]);
+                let line = match kind {
+                    "bulleted_list_item" => format!("- {t}"),
+                    "numbered_list_item" => format!("1. {t}"),
+                    "to_do" => format!("- [{}] {t}", if inner["checked"] == true { "x" } else { " " }),
+                    "heading_1" => format!("# {t}"),
+                    "heading_2" => format!("## {t}"),
+                    "heading_3" => format!("### {t}"),
+                    "quote" => format!("> {t}"),
+                    _ => t,
+                };
+                // 문단 글이 "- " 같은 모양이면 다시 쓸 때 다른 블록이 되므로 막음
+                if kind == "paragraph" && parse_line(&line).0 != "paragraph" { ok = false; }
+                line
+            }
+            _ => { ok = false; String::new() }
+        };
+        if kind != "divider" && !["paragraph", "bulleted_list_item", "numbered_list_item", "to_do", "heading_1", "heading_2", "heading_3", "quote"].contains(&kind) { continue; }
+        lines.push(line);
+    }
+    (lines.join("\n"), ok)
+}
+
+async fn page_blocks(tk: &str, page: &str) -> Result<Vec<Value>, String> {
+    let (mut all, mut cursor) = (vec![], None::<String>);
+    loop {
+        let mut path = format!("/blocks/{page}/children?page_size=100");
+        if let Some(c) = &cursor { path.push_str(&format!("&start_cursor={c}")); }
+        let v = call(tk, reqwest::Method::GET, &path, None).await?;
+        all.extend(v["results"].as_array().cloned().unwrap_or_default());
+        match (v["has_more"] == true, v["next_cursor"].as_str()) { (true, Some(c)) => cursor = Some(c.to_string()), _ => break }
+    }
+    Ok(all)
+}
+
+pub async fn page_text(accts: &[NotionAccount], account: &str, page: &str) -> Result<PageText, String> {
+    let (text, editable) = blocks_to_text(&page_blocks(token(accts, account)?, page).await?);
+    Ok(PageText { text, editable })
+}
+
+// 새 블록을 먼저 붙이고 그다음 예전 블록을 지움: 붙이기가 실패해도 아무것도 안 지워짐
+pub async fn set_page_text(accts: &[NotionAccount], account: &str, page: &str, text: &str) -> Result<(), String> {
+    let tk = token(accts, account)?;
+    let old = page_blocks(tk, page).await?;
+    if !blocks_to_text(&old).1 { return Err("노션에서만 고칠 수 있는 내용이 있어서 여기서는 저장하지 않았어요".into()); }
+    for chunk in text_to_blocks(text).chunks(100) {
+        call(tk, reqwest::Method::PATCH, &format!("/blocks/{page}/children"), Some(json!({ "children": chunk }))).await
+            .map_err(|e| format!("세부사항을 저장하지 못했어요 (기존 내용은 그대로예요): {e}"))?;
+    }
+    for b in &old {
+        if let Some(id) = b["id"].as_str() {
+            call(tk, reqwest::Method::DELETE, &format!("/blocks/{id}"), None).await
+                .map_err(|e| format!("새 내용은 저장했지만 예전 내용을 지우다 멈췄어요. 노션에서 중복된 부분을 지워 주세요: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +393,48 @@ mod tests {
         assert_eq!((e.title.as_str(), e.start.as_str(), e.done, e.account.as_str(), e.color.as_str()), ("회의", "2026-11-28T15:00:00.000+09:00", Some(true), "회사", "#f59e0b"));
         let empty = json!({ "id": "p2", "properties": { "이름": { "title": [] }, "날짜": { "date": null } } });
         assert!(parse_page(&empty, &d, "").is_none());
+    }
+
+    fn blk(kind: &str, text: &str) -> Value {
+        json!({ "type": kind, kind: { "rich_text": [{ "type": "text", "text": { "content": text, "link": null }, "plain_text": text,
+            "annotations": { "bold": false, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "default" } }] } })
+    }
+
+    #[test]
+    fn text_blocks_round_trip() {
+        let src = "# 제목\n문단\n\n- 가\n1. 나\n- [ ] 할\n- [x] 함\n> 인용\n---\n### 작은 제목";
+        let blocks = text_to_blocks(src);
+        assert_eq!(blocks.len(), 10);
+        assert_eq!(blocks[0]["type"], "heading_1");
+        assert_eq!(blocks[6]["to_do"]["checked"], true);
+        // 노션이 돌려주는 모양(plain_text 포함)으로 만들어 다시 글로
+        let back: Vec<Value> = blocks.iter().map(|b| {
+            let k = b["type"].as_str().unwrap();
+            let mut b = b.clone();
+            if let Some(a) = b[k]["rich_text"].as_array_mut() { for t in a { t["plain_text"] = t["text"]["content"].clone(); t["annotations"] = json!({ "bold": false, "color": "default" }); } }
+            b
+        }).collect();
+        assert_eq!(blocks_to_text(&back), (src.to_string(), true));
+    }
+
+    #[test]
+    fn long_line_split_and_empty() {
+        let b = text_to_blocks(&"가".repeat(4500));
+        assert_eq!(b[0]["paragraph"]["rich_text"].as_array().unwrap().len(), 3);
+        assert!(text_to_blocks("").is_empty() && text_to_blocks("\n\n").is_empty());
+    }
+
+    #[test]
+    fn unsupported_or_lossy_is_read_only() {
+        let (t, ok) = blocks_to_text(&[blk("paragraph", "읽기"), json!({ "type": "image", "image": {} })]);
+        assert_eq!((t.as_str(), ok), ("읽기", false));
+        let mut kids = blk("paragraph", "a"); kids["has_children"] = json!(true);
+        assert!(!blocks_to_text(&[kids]).1);
+        let mut bold = blk("paragraph", "a"); bold["paragraph"]["rich_text"][0]["annotations"]["bold"] = json!(true);
+        assert!(!blocks_to_text(&[bold]).1);
+        assert!(!blocks_to_text(&[blk("paragraph", "- 목록처럼 보이는 문단")]).1);
+        assert!(!blocks_to_text(&[blk("paragraph", "두\n줄")]).1);
+        assert!(!blocks_to_text(&[blk("code", "x")]).1);
+        assert_eq!(blocks_to_text(&[]), (String::new(), true));
     }
 }

@@ -76,3 +76,14 @@ pub async fn notion_edit(account: String, page: String, db_id: String, title: St
 pub async fn notion_trash(account: String, page: String, restore: bool, app: AppHandle) -> Result<(), String> {
     notion::trash(&notion_accounts(&app)?, &account, &page, restore).await
 }
+
+// 할 일 세부사항 = 노션 페이지 본문 (글로 되돌릴 수 있는 블록만 고칠 수 있음)
+#[tauri::command]
+pub async fn notion_page_text(account: String, page: String, app: AppHandle) -> Result<notion::PageText, String> {
+    notion::page_text(&notion_accounts(&app)?, &account, &page).await
+}
+
+#[tauri::command]
+pub async fn notion_page_set_text(account: String, page: String, text: String, app: AppHandle) -> Result<(), String> {
+    notion::set_page_text(&notion_accounts(&app)?, &account, &page, &text).await
+}
