@@ -242,7 +242,7 @@ fn main() {
             Ok(())
         })
         // 창 크기 기억·포커스를 잃으면 숨기기는 런처(main) 창만. 바탕화면 창은 늘 그대로
-        .on_window_event(|w, e| if w.label() == desktop::LABEL {
+        .on_window_event(|w, e| if desktop::is_desktop(w.label()) {
             // 바탕화면: 다른 앱으로 넘어가면 다시 앱 창 아래로, 넘어간 앱을 창 관리 대상으로 기억
             if let WindowEvent::Focused(false) = e {
                 let app = w.app_handle().clone();

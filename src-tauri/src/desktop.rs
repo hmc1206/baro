@@ -1,6 +1,7 @@
 // 바탕화면 모드: 화면 전체 크기의 투명 창("desktop")을 바탕화면 아이콘 위, 모든 앱 창 아래에 깔아 둠
 // - 런처(main 창)는 그대로 단축키로 맨 위에 뜸. 이 창은 늘 맨 아래에 있고 모든 데스크톱(Space)에 보임
 // - 켜짐/꺼짐은 data_dir/desktop.json에 저장해 앱을 다시 켜도 유지
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
@@ -18,7 +19,7 @@ pub fn set(app: &AppHandle, dir: &Path, on: bool) -> Result<(), String> {
     crate::log::warn("데스크톱 설정 폴더 만들기", std::fs::create_dir_all(dir));
     std::fs::write(file(dir), serde_json::json!({ "on": on }).to_string()).map_err(|e| e.to_string())?;
     if on { open(app) } else {
-        if let Some(w) = app.get_webview_window(LABEL) { let _ = w.destroy(); }
+        for (label, w) in app.webview_windows() { if is_desktop(&label) { let _ = w.destroy(); } }
         Ok(())
     }
 }
@@ -46,17 +47,25 @@ pub fn raise(app: &AppHandle, up: bool) {
 
 pub fn open(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window(LABEL).is_some() { return Ok(()); }
-    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+    make(app, LABEL)?;
+    let mut last = HashMap::new();
+    sync(app, &mut last);
+    watch_screen(app.clone(), last);
+    Ok(())
+}
+
+// 보조 모니터마다 같은 바탕화면 창을 하나씩: "desktop-1", "desktop-2"… (주 모니터는 LABEL)
+pub fn is_desktop(label: &str) -> bool { label == LABEL || label.starts_with("desktop-") }
+
+// 바탕화면 창 하나 만들기 (아직 위치는 안 맞춤)
+fn make(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("Baro 바탕화면").decorations(false).transparent(true).shadow(false).resizable(false)
         .skip_taskbar(true).focused(false).visible(false)
         .build().map_err(|e| e.to_string())?;
-    // 주 모니터 전체 (메뉴 막대·Dock 자리는 화면 쪽에서 비워 둠)
-    let first = fit(&w);
     pin_to_desktop(&w);
     set_level(&w, -1);
-    let _ = w.show();
-    watch_screen(app.clone(), first);
-    Ok(())
+    Ok(w)
 }
 
 // 창 영역: 위치 x, y와 크기 w, h (물리 픽셀)
@@ -70,58 +79,62 @@ fn needs_refit(prev: Option<Rect>, now: Option<Rect>) -> bool {
     matches!(now, Some(r) if r.2 > 0 && r.3 > 0 && prev != now)
 }
 
-fn primary_rect(w: &tauri::WebviewWindow) -> Option<Rect> {
-    let m = w.primary_monitor().ok().flatten()?;
-    Some(rect_for((m.position().x, m.position().y), (m.size().width, m.size().height)))
+// 순수 함수: 모든 모니터 중 주 모니터를 뺀 나머지를 왼쪽→오른쪽, 위→아래 순서로 (창 이름 번호가 흔들리지 않게)
+fn others(primary: Rect, all: &[Rect]) -> Vec<Rect> {
+    let mut v: Vec<Rect> = all.iter().copied().filter(|r| *r != primary && r.2 > 0 && r.3 > 0).collect();
+    v.sort_by_key(|r| (r.0, r.1));
+    v.dedup();
+    v
 }
 
-// 현재 주 모니터에 맞추고 맞춘 영역을 돌려줌
-fn fit(w: &tauri::WebviewWindow) -> Option<Rect> {
-    let r = primary_rect(w)?;
+// (주 모니터, 나머지 모니터들)
+fn screens(w: &tauri::WebviewWindow) -> Option<(Rect, Vec<Rect>)> {
+    let to = |m: &tauri::Monitor| rect_for((m.position().x, m.position().y), (m.size().width, m.size().height));
+    let p = to(&w.primary_monitor().ok().flatten()?);
+    let all: Vec<Rect> = w.available_monitors().map(|ms| ms.iter().map(to).collect()).unwrap_or_default();
+    Some((p, others(p, &all)))
+}
+
+fn place(w: &tauri::WebviewWindow, r: Rect) {
     let _ = w.set_position(PhysicalPosition::new(r.0, r.1));
     let _ = w.set_size(PhysicalSize::new(r.2, r.3));
-    Some(r)
+    let _ = w.show();
 }
 
-// 해상도 변경·모니터 연결/해제·주 모니터 교체를 3초 간격으로 확인해 창을 다시 맞춤 (창이 닫히면 끝)
+// 모니터 구성에 맞게 창을 만들거나 옮기거나 닫음. last = 창 이름별로 마지막에 맞춘 영역
+// 주 창이 없으면(바탕화면 모드 꺼짐) false
+fn sync(app: &AppHandle, last: &mut HashMap<String, Rect>) -> bool {
+    let Some(main) = app.get_webview_window(LABEL) else { return false };
+    let Some((p, rest)) = screens(&main) else { return true };
+    let mut want = vec![(LABEL.to_string(), p)];
+    want.extend(rest.iter().enumerate().map(|(i, r)| (format!("desktop-{}", i + 1), *r)));
+    for (label, r) in &want {
+        let w = match app.get_webview_window(label) {
+            Some(w) => w,
+            None => match make(app, label) { Ok(w) => { last.remove(label); w } Err(e) => { crate::log::write(&format!("보조 바탕화면 창 실패: {e}")); continue } },
+        };
+        if needs_refit(last.get(label).copied(), Some(*r)) { place(&w, *r); last.insert(label.clone(), *r); }
+    }
+    // 빠진 모니터의 창은 닫음
+    for (label, w) in app.webview_windows() {
+        if label != LABEL && is_desktop(&label) && !want.iter().any(|(l, _)| *l == label) { let _ = w.destroy(); last.remove(&label); }
+    }
+    true
+}
+
+// 해상도 변경·모니터 연결/해제·주 모니터 교체를 3초 간격으로 확인해 창을 다시 맞춤 (주 창이 닫히면 끝)
 // 창 크기가 바뀌면 화면 쪽 resize 이벤트가 패널을 다시 배치함
-fn watch_screen(app: AppHandle, first: Option<Rect>) {
+fn watch_screen(app: AppHandle, first: HashMap<String, Rect>) {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
     std::thread::spawn(move || {
         let mut last = first;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3));
-            let Some(w) = app.get_webview_window(LABEL) else { break };
-            let now = primary_rect(&w);
-            if needs_refit(last, now) { last = fit(&w); }
+            if !sync(&app, &mut last) { break; }
         }
         RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rect_covers_monitor() {
-        assert_eq!(rect_for((0, 0), (2560, 1440)), (0, 0, 2560, 1440));
-        assert_eq!(rect_for((-1920, 0), (1920, 1080)), (-1920, 0, 1920, 1080));
-    }
-    #[test]
-    fn refit_only_on_change() {
-        let a = Some((0, 0, 1920, 1080));
-        assert!(!needs_refit(a, a));
-        assert!(needs_refit(a, Some((0, 0, 2560, 1440))));
-        assert!(needs_refit(a, Some((100, 0, 1920, 1080))));
-        assert!(needs_refit(None, a));
-    }
-    #[test]
-    fn refit_ignores_missing_or_empty() {
-        let a = Some((0, 0, 1920, 1080));
-        assert!(!needs_refit(a, None));
-        assert!(!needs_refit(a, Some((0, 0, 0, 0))));
-    }
 }
 
 // 모든 데스크톱(Space)에 보이고, Mission Control에서 움직이지 않고, 창 순환(⌘`)에서 빠짐. 높이는 set_level
@@ -154,3 +167,34 @@ fn set_level(w: &tauri::WebviewWindow, d: isize) {
 }
 #[cfg(not(target_os = "macos"))]
 fn set_level(w: &tauri::WebviewWindow, d: isize) { let _ = if d < 0 { w.set_always_on_bottom(true) } else { w.set_always_on_top(true) }; }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rect_covers_monitor() {
+        assert_eq!(rect_for((0, 0), (2560, 1440)), (0, 0, 2560, 1440));
+        assert_eq!(rect_for((-1920, 0), (1920, 1080)), (-1920, 0, 1920, 1080));
+    }
+    #[test]
+    fn refit_only_on_change() {
+        let a = Some((0, 0, 1920, 1080));
+        assert!(!needs_refit(a, a));
+        assert!(needs_refit(a, Some((0, 0, 2560, 1440))));
+        assert!(needs_refit(a, Some((100, 0, 1920, 1080))));
+        assert!(needs_refit(None, a));
+    }
+    #[test]
+    fn others_skip_primary_and_keep_order() {
+        let p = (0, 0, 3024, 1964);
+        let all = [(3024, 0, 1920, 1080), p, (-1920, 200, 1920, 1080), (3024, 0, 1920, 1080), (5000, 0, 0, 0)];
+        assert_eq!(others(p, &all), vec![(-1920, 200, 1920, 1080), (3024, 0, 1920, 1080)]);
+        assert!(others(p, &[p]).is_empty());
+    }
+    #[test]
+    fn refit_ignores_missing_or_empty() {
+        let a = Some((0, 0, 1920, 1080));
+        assert!(!needs_refit(a, None));
+        assert!(!needs_refit(a, Some((0, 0, 0, 0))));
+    }
+}

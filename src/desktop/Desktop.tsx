@@ -2,6 +2,7 @@
 // 창은 바탕화면 아이콘 위·모든 앱 창 아래에 깔려 있음 (src-tauri/src/desktop.rs)
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { type CalDb, type CalEvent, appUrl, dayList, eventsOn, isTimetree, shiftYmd, timeOf, ymd, paint } from "../app/calendar";
 import { addTodo } from "../commands";
@@ -37,10 +38,14 @@ type Data = { events: CalEvent[]; dbs: CalDb[]; error: string | null; loaded?: b
 const availTop = (screen as Screen & { availTop?: number }).availTop ?? 0;
 const TITLES: Record<PanelId, { title: string; icon: string }> = { calendar: { title: "캘린더", icon: "daily" }, clipboard: { title: "클립보드 기록", icon: "clip" }, memo: { title: "빠른 메모 · 오늘 Daily", icon: "memo" },
   files: { title: "파일 찾기", icon: "folder" }, window: { title: "창 · 시스템", icon: "max" }, notes: { title: "노트 검색 · 그래프", icon: "graph" }, ai: { title: "AI에게 묻기", icon: "ai" } };
-const STORE = "baro.desktop.panels";
+// 주 모니터 창은 "desktop", 보조 모니터 창은 "desktop-1"… 패널 배치·보던 화면은 창마다 따로 기억
+const LABEL = (() => { try { return getCurrentWindow().label; } catch { return "desktop"; } })();
+const MAIN = LABEL === "desktop";
+const SUFFIX = MAIN ? "" : `.${LABEL}`;
+const STORE = `baro.desktop.panels${SUFFIX}`;
 // 바탕화면 화면 세 개: 홈(지금 할 일 하나를 크게) · 할 일(그날 계획 전체) · 커리큘럼(다음 공부·분야별 진행). 마지막으로 본 화면을 기억
 type View = "home" | "todo" | "study";
-const SCREEN_KEY = "baro.desktop.screen";
+const SCREEN_KEY = `baro.desktop.screen${SUFFIX}`;
 const SCREENS: { id: View; icon: string; label: string }[] = [{ id: "home", icon: "home", label: "홈" }, { id: "todo", icon: "tasks", label: "할 일" }, { id: "study", icon: "curriculum", label: "커리큘럼" }];
 // 패널을 둘 수 있는 자리 (메뉴 막대 아래 ~ 독 위)
 const area = (): Area => ({ w: window.innerWidth, h: window.innerHeight, top: Math.max(availTop, 28), bottom: Math.max(screen.height - availTop - screen.availHeight, 0) + 84 });
@@ -111,6 +116,7 @@ export function Desktop() {
   };
   useEffect(() => {
     const take = () => invoke<string | null>("desktop_take_pending").then(p => { if (p) openPanel(p); });
+    if (!MAIN) return; // 단축키로 부른 패널은 주 모니터 창에서만 염
     take();
     const un = listen("open-panel", take);
     return () => { un.then(f => f()); };
