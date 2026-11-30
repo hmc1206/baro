@@ -191,6 +191,9 @@ export const QUICK_TIMES = ["09:00", "12:00", "15:00", "18:00", "21:00"];
 // 달력 한 주(7칸)에 일정을 막대로: 여러 날 일정은 이어진 막대 하나, 겹치면 아래 줄로
 // s·e = 이 주 안에서 시작·끝 칸(0~6), cut = 앞/뒤 주로 이어지는지, hidden = 줄이 모자라 못 보인 날별 개수
 export type Bar = { ev: CalEvent; s: number; e: number; lane: number; cutStart: boolean; cutEnd: boolean };
+// 한 주 칸 높이(px) → 일정 줄 수. 날짜 줄 20px + 줄마다 18px·간격 2px, 최소 1줄·최대 12줄
+export const lanesFor = (h: number) => Math.max(1, Math.min(12, Math.floor((h - 22) / 20)));
+
 export function weekBars(list: CalEvent[], week: string[], maxLanes: number): { bars: Bar[]; hidden: number[] } {
   const first = week[0], last = week[6];
   const span = (ev: CalEvent) => ({ a: ev.start.slice(0, 10), b: (ev.end ?? ev.start).slice(0, 10) });

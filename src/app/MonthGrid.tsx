@@ -1,8 +1,8 @@
 // 캘린더 화면 오른쪽: 한 달 달력에 모든 계정의 일정·할 일을 칸마다 (계정 색, 완료는 줄 긋기)
-import { type CalEvent, monthCells, timeOf, weekBars, ymd } from "./calendar";
+import { useLayoutEffect, useRef, useState } from "react";
+import { type CalEvent, lanesFor, monthCells, timeOf, weekBars, ymd } from "./calendar";
 
 const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
-const LANES = 3; // 한 주에 보일 일정 줄 수 (넘치면 날짜 칸에 +N)
 
 // range·onDay: 할 일 날짜를 고르는 중이면 그 기간을 칠하고, 칸을 누르면 그 날짜로
 // marked·onCell: 바탕화면 달력 패널 — 고른 날을 칠하고, 칸을 누르면 그 날 (일정 막대도 그대로 누를 수 있음)
@@ -17,6 +17,18 @@ export function MonthGrid({ month, events, selected, loading, onMove, onPick, ra
   const sel = events.find(e => e.id === selected);
   const selDay = sel && sel.start.slice(0, 10);
   const [y, m] = [month.slice(0, 4), +month.slice(5, 7)];
+  // 한 주에 보일 일정 줄 수 = 칸 높이에 들어가는 만큼 (넘치면 날짜 칸에 +N). 창·패널 크기가 바뀌면 다시 잼
+  const grid = useRef<HTMLDivElement>(null);
+  const [lanes, setLanes] = useState(3);
+  useLayoutEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const measure = () => { const w = el.querySelector<HTMLElement>(".month-week"); if (w && w.clientHeight > 0) setLanes(lanesFor(w.clientHeight)); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [cells.length]);
   return (
     <section className={onDay ? "month picking" : "month"} onMouseDown={e => e.preventDefault() /* 입력창 포커스 유지 */}>
       <header className="month-head">
@@ -28,16 +40,16 @@ export function MonthGrid({ month, events, selected, loading, onMove, onPick, ra
           <button onClick={() => onMove(1)} title="다음 달 (⌘])">›</button>
         </span>
       </header>
-      <div className="month-grid">
+      <div className="month-grid" ref={grid}>
         <div className="month-wds">
           {WEEK.map((w, i) => <div key={w} className={`month-wd${i === 0 ? " sun" : i === 6 ? " sat" : ""}`}>{w}</div>)}
         </div>
         {Array.from({ length: cells.length / 7 }, (_, wi) => {
           const week = cells.slice(wi * 7, wi * 7 + 7);
-          const { bars, hidden } = weekBars(events, week, LANES);
+          const { bars, hidden } = weekBars(events, week, lanes);
           return (
             // 한 주 = 날짜 칸 7개(배경) 위에 일정 막대. 여러 날 일정은 칸을 가로질러 이어짐
-            <div key={week[0]} className="month-week" style={{ gridTemplateRows: `20px repeat(${LANES}, 18px) 1fr` }}>
+            <div key={week[0]} className="month-week" style={{ gridTemplateRows: `20px repeat(${lanes}, 18px) 1fr` }}>
               {week.map((d, i) => {
                 const cls = ["month-cell", d.slice(0, 7) !== month.slice(0, 7) && "out", d === today && "today", (d === selDay || d === marked) && !range && "picked",
                   range && d >= range.start && d <= (range.end ?? range.start) && "in-range", range && (d === range.start || d === range.end) && "range-edge"].filter(Boolean).join(" ");

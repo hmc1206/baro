@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTodo, notionStart, sectionOf, visibleEvents, monthCells, shiftMonth, eventsOn, notionRange, whenLabel, applyPick, quickStarts, quickEnds, weekBars, todoOn, dayList, todoColor, TODO_COLORS, isTimetree, appUrl, type CalEvent } from "../src/app/calendar.ts";
+import { parseTodo, notionStart, sectionOf, visibleEvents, monthCells, shiftMonth, eventsOn, notionRange, whenLabel, applyPick, quickStarts, quickEnds, weekBars, lanesFor, todoOn, dayList, todoColor, TODO_COLORS, isTimetree, appUrl, type CalEvent } from "../src/app/calendar.ts";
 
 const now = new Date(2026, 10, 27, 10, 0); // 2026-11-27 금요일
 
@@ -145,4 +145,11 @@ test("TimeTree 일정은 읽기 전용, 브라우저 주소로 열기", () => {
   assert.equal(appUrl(tt), "https://timetreeapp.com/calendars/x");
   assert.equal(isTimetree(nt), false);
   assert.equal(appUrl(nt), "notion://www.notion.so/p");
+});
+
+test("lanesFor fits as many event lines as the week row holds", () => {
+  assert.equal(lanesFor(82), 3);
+  assert.equal(lanesFor(180), 7);
+  assert.equal(lanesFor(10), 1);
+  assert.equal(lanesFor(2000), 12);
 });
