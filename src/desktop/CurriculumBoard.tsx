@@ -51,7 +51,8 @@ async function load(): Promise<Omit<Data, "loaded">> {
   return { fields, next, error: errs.length ? errs.join("\n") : null };
 }
 
-export function CurriculumBoard() {
+// onReload: "새로 읽기" 버튼을 누르면 바탕 그래프도 다시 읽게 (창이 다시 보일 때는 커리큘럼만)
+export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
   const [data, setData] = useState<Data>(() => readSnap() ?? { fields: [], next: [], loaded: false, error: null });
   const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<string | null>(() => { try { return localStorage.getItem(PICK_KEY); } catch { return null; } });
@@ -173,7 +174,7 @@ export function CurriculumBoard() {
   return (
     <main className="dk-board dk-cu">
       <section className="dk-glass dk-cu-fields">
-        <div className="dk-box-k"><b>분야별 진행</b><span>누르면 단계가 펼쳐져요</span><button className="dk-link" disabled={busy} onClick={reload}>{busy ? (data.fields.length ? "새로 읽는 중…" : "불러오는 중…") : "새로 읽기"}</button></div>
+        <div className="dk-box-k"><b>분야별 진행</b><span>누르면 단계가 펼쳐져요</span><button className="dk-link" disabled={busy} onClick={() => { onReload?.(); reload(); }}>{busy ? (data.fields.length ? "새로 읽는 중…" : "불러오는 중…") : "새로 읽기"}</button></div>
         {data.fields.length ? <ul className="dk-cu-list">
           {data.fields.map(f => {
             const pct = f.total ? Math.round(f.done / f.total * 100) : 0;

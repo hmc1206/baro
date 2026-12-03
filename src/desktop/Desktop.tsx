@@ -67,7 +67,7 @@ export function Desktop() {
   const go = (v: View) => { setScr(v); try { localStorage.setItem(SCREEN_KEY, v); } catch { /* 기억 못 해도 전환은 됨 */ } };
   const [msg, setMsg] = useState<string | null>(null);
   const seq = useRef(0);
-  // 바탕 그래프: Obsidian 전체 노트 (처음 한 번 읽음)
+  // 바탕 그래프: Obsidian 전체 노트 (처음 한 번 읽고, 커리큘럼 "새로 읽기"로 다시)
   const [vault, setVault] = useState<Doc[]>([]);
   const [note, setNote] = useState<Doc | null>(null);
   const noteHtml = useMemo(() => {
@@ -76,7 +76,8 @@ export function Desktop() {
     const md = (pw ? note.markdown.split(pw).join("••••••") : note.markdown).replace(/<!--[\s\S]*?-->/g, "");
     return marked.parse(md.trim() || "_내용이 없는 노트예요_", { async: false }) as string;
   }, [note]);
-  useEffect(() => { loadDocs({ id: "__vault", name: "전체 노트", dir: "", kind: "notes" }).then(setVault).catch(() => {}); }, []);
+  const loadVault = () => loadDocs({ id: "__vault", name: "전체 노트", dir: "", kind: "notes" }).then(setVault).catch(() => {});
+  useEffect(() => { loadVault(); }, []);
   // 패널: 고정한 것은 다시 켜도 그 자리에. 고정 안 한 것은 바탕화면 빈 곳을 누르거나 Esc면 닫힘
   // 띄운 것끼리 겹치지 않게: 열거나 옮기기를 마치면 settle로 빈 곳에 맞춤 (방금 만진 패널이 비켜 감). 노트 카드도 자리 차지
   const noteOn = useRef(false);
@@ -341,7 +342,7 @@ export function Desktop() {
             ))}
           </ul>
         </section>}
-      </main> : scr === "study" ? <CurriculumBoard /> : <TodoBoard {...{ list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} />, addInput: <div className="dk-addbox">
+      </main> : scr === "study" ? <CurriculumBoard onReload={loadVault} /> : <TodoBoard {...{ list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} />, addInput: <div className="dk-addbox">
             <input className="dk-add" value={text} placeholder="할 일 적고 Enter · 날짜·시각은 아래에서"
               onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(addDate, addTime, addEnd); }} />
             <div className="dk-addrow">
