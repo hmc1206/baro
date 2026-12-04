@@ -667,6 +667,10 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk { --col: clamp(380px, 34vw, 520px); --strip: 60px; --dock: 82px; --cx: max(0px, (100vw - var(--pl, 28px) - var(--pr, 28px) - 1320px) / 2); }
 /* 그래프는 화면 전체 배경 그대로, 홈에서는 내용만 왼쪽으로 옮겨 오른쪽 카드 열과 덜 겹치게 */
 .dk.home .dk-bgraph .graph { transform: translateX(calc((var(--col) + 20px) / -2)); transition: transform .4s ease; }
+/* 노트를 눌러 로컬 그래프일 때: 위 날짜 막대·아래 도구 막대·홈의 오른쪽 카드를 피한 빈 곳에 꽉 차게 (떠다니기 멈춤) */
+.dk-bgraph.local .graph { top: calc(var(--pt, 42px) + var(--strip) + 8px); bottom: calc(var(--pb, 18px) + var(--dock)); }
+.dk.home .dk-bgraph.local .graph { transform: none; left: var(--pl, 28px); right: calc(var(--col) + var(--cx) + var(--pr, 28px) + 20px); }
+.dk-bgraph.local canvas { animation: none; }
 /* 오른쪽 열 */
 .dk.home .dk-center { width: var(--col); align-self: flex-end; margin-right: var(--cx); justify-content: flex-start; gap: 12px; }
 .dk.home .dk-stage { height: clamp(220px, 32vh, 340px); pointer-events: auto; }
@@ -736,6 +740,7 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
   .dk { --col: 100%; }
   .dk.home .dk-center { width: 100%; align-self: stretch; }
   .dk.home .dk-bgraph .graph { transform: none; }
+  .dk.home .dk-bgraph.local .graph { left: 0; right: 0; }
   .dk.home .dk-bgraph canvas { filter: brightness(.5) saturate(.8); }
   .dk-board { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: auto; overflow-y: auto;
     grid-template-areas: "next" "plan" "cal" "sum" "soon"; align-content: start; }
