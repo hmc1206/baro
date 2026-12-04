@@ -26,6 +26,21 @@ pub async fn snippet_expand_set(on: bool, app: AppHandle) -> Result<bool, String
 #[tauri::command]
 pub fn snippet_expand_state(app: AppHandle) -> bool { config::load(&config_file(&app)).map(|c| c.snippet_expand).unwrap_or(false) }
 
+// 아침 할 일 알림 켜기·끄기. 돌려주는 값은 (켜짐, 시각)
+#[tauri::command]
+pub fn morning_state(app: AppHandle) -> (bool, String) {
+    config::load(&config_file(&app)).map(|c| (c.morning_reminder, c.morning_time)).unwrap_or((false, "08:00".into()))
+}
+#[tauri::command]
+pub fn morning_set(on: bool, app: AppHandle) -> Result<(), String> {
+    let f = config_file(&app);
+    let mut c = config::load(&f)?;
+    c.morning_reminder = on;
+    config::save(&f, &c)?;
+    if on { morning::poke(); }
+    Ok(())
+}
+
 // 클립보드 기록
 #[tauri::command]
 pub fn clip_list() -> Vec<clip::Clip> { clip::list() }

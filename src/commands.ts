@@ -119,6 +119,14 @@ const COMMANDS: Cmd[] = [
         text: on ? `어느 앱에서든 ;키워드를 치면 본문으로 바뀌어요 (영문 입력 상태에서).\n${config.snippets.map(s => `;${s.keyword} → ${s.name}`).join("\n")}\n\n스니펫은 Baro 설정(config.json)의 snippets에서 고쳐요.`
           : "이제 ;키워드를 쳐도 바뀌지 않아요." });
     } },
+  { id: "b-morning", title: "아침 할 일 알림 켜기·끄기", keys: "morning reminder todo 아침 할 일 알림 미리 알림 아이폰 reminders", glyph: "daily",
+    run: async ui => {
+      const [was, time] = await invoke<[boolean, string]>("morning_state");
+      await invoke("morning_set", { on: !was });
+      ui.show({ kind: "text", title: was ? "아침 할 일 알림을 껐어요" : "아침 할 일 알림을 켰어요",
+        text: was ? "이제 미리 알림의 \"Baro\" 목록을 새로 채우지 않아요. 이미 넣어 둔 알림은 미리 알림 앱에서 지워요."
+          : `Baro가 미리 알림 앱의 "Baro" 목록에 매일 ${time} 알림(오늘 할 일 · 밀린 일 요약)을 하루 전에 넣어 둬요. iCloud로 아이폰에 동기화돼서 Mac이 꺼져 있어도 아침에 알려 줘요.\n처음엔 macOS가 미리 알림 접근 권한을 물어요. 시각은 Baro 설정(config.json)의 morning_time에서 고쳐요.\n(Mac을 끈 뒤에 추가한 할 일은 다음에 Baro를 켤 때 반영돼요.)` });
+    } },
   { id: "b-embed", title: "노트 뜻 색인 만들기", keys: "embedding index semantic 임베딩 뜻 의미 색인 노트 검색 bge", glyph: "notesAi",
     run: async ui => {
       const n = await invoke<number>("notes_embed_build");

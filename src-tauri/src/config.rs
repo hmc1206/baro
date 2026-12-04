@@ -56,6 +56,9 @@ pub struct Config {
     pub notion_accounts: Vec<NotionAccount>,
     // 캘린더: TimeTree 일정도 함께 보기 (읽기 전용)
     pub timetree_accounts: Vec<TimetreeAccount>,
+    // 아침 할 일 알림: 미리 알림 앱의 "Baro" 목록에 날짜별 요약을 미리 넣어 아이폰이 아침에 알려 줌. 시각은 "HH:MM"
+    pub morning_reminder: bool,
+    pub morning_time: String,
 }
 
 // 고정 기능의 단축키 기본값
@@ -94,6 +97,8 @@ impl Default for Config {
             snippet_expand: false,
             notion_accounts: vec![],
             timetree_accounts: vec![],
+            morning_reminder: true,
+            morning_time: "08:00".into(),
         }
     }
 }

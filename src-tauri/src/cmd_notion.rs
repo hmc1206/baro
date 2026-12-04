@@ -57,24 +57,32 @@ pub async fn notion_dbs(app: AppHandle) -> Result<Vec<notion::Db>, String> {
 pub async fn notion_create(db_id: String, title: String, start: String, end: Option<String>, app: AppHandle) -> Result<(), String> {
     let accts = notion_accounts(&app)?;
     let db = notion::find_db(&accts, &db_id).await?;
-    notion::create(&accts, &db, &title, &start, end.as_deref()).await
+    let r = notion::create(&accts, &db, &title, &start, end.as_deref()).await;
+    if r.is_ok() { morning::poke(); }
+    r
 }
 
 #[tauri::command]
 pub async fn notion_done(account: String, page: String, prop: String, done: bool, app: AppHandle) -> Result<(), String> {
-    notion::set_done(&notion_accounts(&app)?, &account, &page, &prop, done).await
+    let r = notion::set_done(&notion_accounts(&app)?, &account, &page, &prop, done).await;
+    if r.is_ok() { morning::poke(); }
+    r
 }
 
 #[tauri::command]
 pub async fn notion_edit(account: String, page: String, db_id: String, title: String, start: String, end: Option<String>, app: AppHandle) -> Result<(), String> {
     let accts = notion_accounts(&app)?;
     let db = notion::find_db(&accts, &db_id).await?;
-    notion::edit(&accts, &account, &page, &db, &title, &start, end.as_deref()).await
+    let r = notion::edit(&accts, &account, &page, &db, &title, &start, end.as_deref()).await;
+    if r.is_ok() { morning::poke(); }
+    r
 }
 
 #[tauri::command]
 pub async fn notion_trash(account: String, page: String, restore: bool, app: AppHandle) -> Result<(), String> {
-    notion::trash(&notion_accounts(&app)?, &account, &page, restore).await
+    let r = notion::trash(&notion_accounts(&app)?, &account, &page, restore).await;
+    if r.is_ok() { morning::poke(); }
+    r
 }
 
 // 할 일 세부사항 = 노션 페이지 본문 (글로 되돌릴 수 있는 블록만 고칠 수 있음)
@@ -93,5 +101,7 @@ pub async fn notion_page_set_text(account: String, page: String, text: String, a
 pub async fn notion_copy(account: String, page: String, db_id: String, title: String, start: String, end: Option<String>, with_body: bool, app: AppHandle) -> Result<Option<String>, String> {
     let accts = notion_accounts(&app)?;
     let db = notion::find_db(&accts, &db_id).await?;
-    notion::copy_to(&accts, &account, &page, &db, &title, &start, end.as_deref(), with_body).await
+    let r = notion::copy_to(&accts, &account, &page, &db, &title, &start, end.as_deref(), with_body).await;
+    if r.is_ok() { morning::poke(); }
+    r
 }

@@ -13,6 +13,7 @@ mod expand;
 mod extensions;
 mod indexer;
 mod log;
+mod morning;
 mod news;
 mod notion;
 mod secret;
@@ -232,6 +233,7 @@ fn main() {
             if let Ok(b) = std::fs::read(usage_file(&h)) {
                 if let Ok(u) = serde_json::from_slice(&b) { *h.state::<AppState>().usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = u; }
             }
+            morning::start(h.clone());
             // 인덱싱과 아이콘 캐시 생성은 백그라운드에서
             std::thread::spawn(move || {
                 let list = indexer::scan();
@@ -289,7 +291,7 @@ fn main() {
             cmd_notes::note_write, cmd_config::save_note_search, cmd_config::delete_note_search, cmd_config::pick_folder, cmd_window::close_window,
             cmd_window::set_pinned, cmd_window::set_placed, cmd_window::set_view, cmd_window::window_reset, cmd_config::clip_list, cmd_config::clip_remove,
             cmd_config::clip_clear, cmd_config::clip_enabled, cmd_config::clip_set_enabled, cmd_config::copy_secret, cmd_notes::concept_create,
-            cmd_config::snippet_expand_set, cmd_config::snippet_expand_state, cmd_window::desktop_state, cmd_window::desktop_set, cmd_window::open_launcher,
+            cmd_config::snippet_expand_set, cmd_config::snippet_expand_state, cmd_config::morning_state, cmd_config::morning_set, cmd_window::desktop_state, cmd_window::desktop_set, cmd_window::open_launcher,
             cmd_window::open_panel, cmd_window::desktop_lower, cmd_window::desktop_take_pending, cmd_notion::notion_events, cmd_notion::notion_dbs,
             cmd_notion::notion_create, cmd_notion::notion_done, cmd_notion::notion_edit, cmd_notion::notion_trash, cmd_notion::timetree_refresh,
             cmd_notion::notion_page_text, cmd_notion::notion_page_set_text, cmd_notion::notion_copy])
