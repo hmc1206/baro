@@ -87,3 +87,11 @@ pub async fn notion_page_text(account: String, page: String, app: AppHandle) -> 
 pub async fn notion_page_set_text(account: String, page: String, text: String, app: AppHandle) -> Result<(), String> {
     notion::set_page_text(&notion_accounts(&app)?, &account, &page, &text).await
 }
+
+// 할 일 복사 (다른 날로): 같은 DB에 새 페이지, 완료는 미완료. 돌려주는 글이 있으면 본문 복사 실패 안내
+#[tauri::command]
+pub async fn notion_copy(account: String, page: String, db_id: String, title: String, start: String, end: Option<String>, with_body: bool, app: AppHandle) -> Result<Option<String>, String> {
+    let accts = notion_accounts(&app)?;
+    let db = notion::find_db(&accts, &db_id).await?;
+    notion::copy_to(&accts, &account, &page, &db, &title, &start, end.as_deref(), with_body).await
+}

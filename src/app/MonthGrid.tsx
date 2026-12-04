@@ -6,11 +6,12 @@ const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
 
 // range·onDay: 할 일 날짜를 고르는 중이면 그 기간을 칠하고, 칸을 누르면 그 날짜로
 // marked·onCell: 바탕화면 달력 패널 — 고른 날을 칠하고, 칸을 누르면 그 날 (일정 막대도 그대로 누를 수 있음)
-export function MonthGrid({ month, events, selected, loading, onMove, onPick, range, onDay, marked, onCell }: {
+export function MonthGrid({ month, events, selected, loading, onMove, onPick, range, onDay, marked, onCell, onEventMenu }: {
   month: string; events: CalEvent[]; selected?: string; loading: boolean;
   onMove: (n: number) => void; onPick: (e: CalEvent) => void;
   range?: { start: string; end: string | null }; onDay?: (day: string) => void;
   marked?: string; onCell?: (day: string) => void;
+  onEventMenu?: (e: CalEvent, x: number, y: number) => void; // 일정 막대 우클릭 (바탕화면만 넘김)
 }) {
   const today = ymd(new Date());
   const cells = monthCells(month);
@@ -64,7 +65,7 @@ export function MonthGrid({ month, events, selected, loading, onMove, onPick, ra
                 const e = b.ev;
                 const cls = ["month-ev", e.done && "done", e.id === selected && "on", b.cutStart && "cut-s", b.cutEnd && "cut-e", b.e > b.s && "multi"].filter(Boolean).join(" ");
                 return (
-                  <button key={e.id} className={cls} onClick={ev => { if (onDay) return; ev.stopPropagation(); onPick(e); }}
+                  <button key={e.id} className={cls} onContextMenu={onEventMenu ? ev => { ev.preventDefault(); ev.stopPropagation(); onEventMenu(e, ev.clientX, ev.clientY); } : undefined} onClick={ev => { if (onDay) return; ev.stopPropagation(); onPick(e); }}
                     style={{ gridColumn: `${b.s + 1} / ${b.e + 2}`, gridRow: b.lane + 2, ["--ev" as string]: e.color || "var(--accent)" }}
                     title={`${e.title} · ${timeOf(e)}${e.end && e.end.slice(0, 10) !== e.start.slice(0, 10) ? ` ~ ${e.end.slice(5, 10).replace("-", "/")}` : ""} · ${e.account} · ${e.db}`}>
                     {e.done !== null && <span className="month-box">{e.done ? "✓" : ""}</span>}

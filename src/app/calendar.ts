@@ -94,6 +94,13 @@ export function notionStart(date: string, time: string | null, offsetMin: number
   return `${date}T${time}:00${o >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(o) / 60))}:${pad(Math.abs(o) % 60)}`;
 }
 
+// 일정 복사: 새 시작 날짜로 옮기되 시각(+시간대)은 그대로, 끝(기간)은 같은 일수만큼 같이 밀어 길이 유지
+const daysBetween = (a: string, b: string) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+export function copyRange(start: string, end: string | null, toDate: string): { start: string; end: string | null } {
+  const n = daysBetween(start.slice(0, 10), toDate);
+  return { start: toDate + start.slice(10), end: end ? shiftYmd(end.slice(0, 10), n) + end.slice(10) : null };
+}
+
 export const dayLabel = (s: string) => { const d = fromYmd(s); return `${d.getMonth() + 1}월 ${d.getDate()}일 (${DAYS[d.getDay()]})`; };
 
 // 목록에서 보일 날짜(진행 중인 여러 날 일정은 오늘), 지난 미완료 할 일은 "밀린 할 일"

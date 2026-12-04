@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTodo, notionStart, sectionOf, visibleEvents, monthCells, shiftMonth, eventsOn, notionRange, whenLabel, applyPick, quickStarts, quickEnds, weekBars, lanesFor, todoOn, dayList, todoColor, TODO_COLORS, isTimetree, appUrl, type CalEvent } from "../src/app/calendar.ts";
+import { parseTodo, notionStart, sectionOf, visibleEvents, monthCells, shiftMonth, eventsOn, notionRange, copyRange, whenLabel, applyPick, quickStarts, quickEnds, weekBars, lanesFor, todoOn, dayList, todoColor, TODO_COLORS, isTimetree, appUrl, type CalEvent } from "../src/app/calendar.ts";
 
 const now = new Date(2026, 10, 27, 10, 0); // 2026-11-27 금요일
 
@@ -152,4 +152,10 @@ test("lanesFor fits as many event lines as the week row holds", () => {
   assert.equal(lanesFor(180), 7);
   assert.equal(lanesFor(10), 1);
   assert.equal(lanesFor(2000), 12);
+});
+
+test("copyRange keeps time and offset", () => assert.deepEqual(copyRange("2026-11-28T15:00:00.000+09:00", null, "2026-12-01"), { start: "2026-12-01T15:00:00.000+09:00", end: null }));
+test("copyRange keeps span length across months", () => {
+  assert.deepEqual(copyRange("2026-11-28", "2026-12-02", "2026-12-30"), { start: "2026-12-30", end: "2027-01-03" });
+  assert.deepEqual(copyRange("2026-11-28T10:00:00+09:00", "2026-11-28T12:00:00+09:00", "2026-11-27"), { start: "2026-11-27T10:00:00+09:00", end: "2026-11-27T12:00:00+09:00" });
 });

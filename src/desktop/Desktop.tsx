@@ -342,7 +342,7 @@ export function Desktop() {
             ))}
           </ul>
         </section>}
-      </main> : scr === "study" ? <CurriculumBoard onReload={loadVault} /> : <TodoBoard {...{ list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} />, addInput: <div className="dk-addbox">
+      </main> : scr === "study" ? <CurriculumBoard onReload={loadVault} /> : <TodoBoard {...{ onMsg: setMsg, list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} onMsg={setMsg} />, addInput: <div className="dk-addbox">
             <input className="dk-add" value={text} placeholder="할 일 적고 Enter · 날짜·시각은 아래에서"
               onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(addDate, addTime, addEnd); }} />
             <div className="dk-addrow">
@@ -365,7 +365,7 @@ export function Desktop() {
           onRect={r => { setDragging(true); set(id, { rect: fit(r, area()) }, false); }} onDone={() => { setDragging(false); tidy(); }} onFront={() => front(id)}
           onPin={() => set(id, { pinned: !layout[id].pinned })} onClose={() => set(id, { open: false, pinned: false })}
           onLauncher={() => invoke("open_launcher", { action: id === "notes" ? (notesAt.id === "__vault" ? "graph" : `note:${notesAt.id}`) : id === "window" ? "baro" : id })}>
-          {id === "calendar" ? <CalendarPanel day={day} onDay={setDay} /> : id === "clipboard" ? <ClipPanel onMsg={setMsg} />
+          {id === "calendar" ? <CalendarPanel day={day} onDay={setDay} onMsg={setMsg} /> : id === "clipboard" ? <ClipPanel onMsg={setMsg} />
             : id === "files" ? <FilesPanel onMsg={setMsg} /> : id === "window" ? <WindowPanel onMsg={setMsg} />
             : id === "ai" ? <AiPanel onMsg={setMsg} />
             : id === "notes" ? <NotesPanel key={notesAt.n} initial={notesAt.id} graph={notesAt.graph} onMsg={setMsg} /> : <MemoPanel onMsg={setMsg} />}

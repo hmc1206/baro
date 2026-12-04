@@ -1,9 +1,11 @@
 // 바탕화면 패널 내용: 달력(한 달 일정), 클립보드 기록, 빠른 메모(오늘 Daily), 파일 찾기, 창·시스템 명령, 노트 검색·그래프, AI에게 묻기
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { type CalEvent, monthCells, paint, shiftMonth, ymd } from "../app/calendar";
+import { type CalEvent, isTimetree, monthCells, paint, shiftMonth, ymd } from "../app/calendar";
 import { MonthGrid } from "../app/MonthGrid";
+import { CopyPopover } from "./TodoCopy";
 import { shortDir } from "../app/filekinds";
 import { getConfig, panelCommands } from "../commands";
 import { NoteGraph } from "../graph";
@@ -15,8 +17,9 @@ import { marked } from "marked";
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // 달력: 칸이나 일정을 누르면 가운데 카드가 그 날로
-export function CalendarPanel({ day, onDay }: { day: string; onDay: (d: string) => void }) {
+export function CalendarPanel({ day, onDay, onMsg }: { day: string; onDay: (d: string) => void; onMsg: (m: string) => void }) {
   const [month, setMonth] = useState(() => day.slice(0, 8) + "01");
+  useEffect(() => setMonth(day.slice(0, 8) + "01"), [day]); // 고른 날(복사한 날 포함)이 바뀌면 그 달로
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -31,8 +34,28 @@ export function CalendarPanel({ day, onDay }: { day: string; onDay: (d: string) 
     const un = listen("cal-changed", load);
     return () => { live = false; un.then(f => f()); };
   }, [month]);
-  return <MonthGrid month={month} events={events} loading={loading} marked={day} onCell={onDay} onPick={e => onDay(e.start.slice(0, 10))}
-    onMove={n => setMonth(n === 0 ? ymd(new Date()).slice(0, 8) + "01" : shiftMonth(month, n))} />;
+  // 일정 막대 우클릭: 작은 메뉴 → "다른 날로 복사"를 고르면 같은 위치에 복사 팝오버 (TimeTree는 읽기 전용이라 비활성)
+  const [menu, setMenu] = useState<{ ev: CalEvent; x: number; y: number; copying: boolean } | null>(null);
+  const menuEl = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu || menu.copying) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setMenu(null); } };
+    const down = (e: PointerEvent) => { if (!menuEl.current?.contains(e.target as Node)) setMenu(null); };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pointerdown", down, true);
+    return () => { window.removeEventListener("keydown", key, true); window.removeEventListener("pointerdown", down, true); };
+  }, [menu]);
+  return <>
+    <MonthGrid month={month} events={events} loading={loading} marked={day} onCell={onDay} onPick={e => onDay(e.start.slice(0, 10))}
+      onEventMenu={(ev, x, y) => setMenu({ ev, x, y, copying: false })}
+      onMove={n => setMonth(n === 0 ? ymd(new Date()).slice(0, 8) + "01" : shiftMonth(month, n))} />
+    {menu && !menu.copying && createPortal(
+      <div ref={menuEl} className="dk-copy-menu" style={{ left: Math.min(menu.x, window.innerWidth - 170), top: Math.min(menu.y, window.innerHeight - 50) }} onContextMenu={e => e.preventDefault()}>
+        <button disabled={isTimetree(menu.ev)} title={isTimetree(menu.ev) ? "TimeTree 일정은 복사할 수 없어요" : undefined}
+          onClick={() => setMenu({ ...menu, copying: true })}>다른 날로 복사</button>
+      </div>, document.body)}
+    {menu?.copying && <CopyPopover ev={menu.ev} today={ymd(new Date())} anchor={{ left: menu.x, right: menu.x, top: menu.y, bottom: menu.y }} onMsg={onMsg} onDone={onDay} onClose={() => setMenu(null)} />}
+  </>;
 }
 
 // 클립보드 기록: 누르면 다시 복사

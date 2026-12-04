@@ -200,14 +200,36 @@ fn token<'a>(accts: &'a [NotionAccount], account: &str) -> Result<&'a str, Strin
 
 // 할 일 만들기: 고른 DB에 제목·날짜(필요하면 완료=false)로 페이지 생성
 pub async fn create(accts: &[NotionAccount], db: &Db, title: &str, start: &str, end: Option<&str>) -> Result<(), String> {
+    create_page(accts, db, title, start, end).await.map(|_| ())
+}
+
+// create + 새 페이지 id 돌려주기 (복사에서 본문을 붙일 때 씀)
+async fn create_page(accts: &[NotionAccount], db: &Db, title: &str, start: &str, end: Option<&str>) -> Result<String, String> {
     let mut props = json!({
         db.title_prop.clone(): { "title": [{ "text": { "content": title } }] },
         db.date_prop.clone(): { "date": { "start": start, "end": end } },
     });
     if let Some(d) = &db.done_prop { props[d] = json!({ "checkbox": false }); }
-    call(token(accts, &db.account)?, reqwest::Method::POST, "/pages", Some(json!({ "parent": { "database_id": db.id }, "properties": props }))).await?;
+    let v = call(token(accts, &db.account)?, reqwest::Method::POST, "/pages", Some(json!({ "parent": { "database_id": db.id }, "properties": props }))).await?;
     invalidate();
-    Ok(())
+    Ok(v["id"].as_str().unwrap_or_default().to_string())
+}
+
+// 다른 날로 복사: 같은 DB에 같은 제목·새 날짜(완료는 미완료)로 새 페이지. with_body면 글로 되돌릴 수 있는 본문도 복사
+// 돌려주는 값: 본문을 못 옮겼으면 이유 (일정 자체는 만들어짐)
+pub async fn copy_to(accts: &[NotionAccount], account: &str, page: &str, db: &Db, title: &str, start: &str, end: Option<&str>, with_body: bool) -> Result<Option<String>, String> {
+    let tk = token(accts, account)?;
+    let body = if with_body { Some(blocks_to_text(&page_blocks(tk, page).await?)) } else { None };
+    let new_id = create_page(accts, db, title, start, end).await?;
+    let Some((text, editable)) = body else { return Ok(None) };
+    if text.is_empty() { return Ok(None); }
+    if !editable { return Ok(Some("본문에 노션에서만 다룰 수 있는 내용이 있어 본문은 복사하지 않았어요".into())); }
+    for chunk in text_to_blocks(&text).chunks(100) {
+        if let Err(e) = call(tk, reqwest::Method::PATCH, &format!("/blocks/{new_id}/children"), Some(json!({ "children": chunk }))).await {
+            return Ok(Some(format!("일정은 복사했지만 본문을 옮기지 못했어요: {e}")));
+        }
+    }
+    Ok(None)
 }
 
 pub async fn set_done(accts: &[NotionAccount], account: &str, page: &str, prop: &str, done: bool) -> Result<(), String> {
