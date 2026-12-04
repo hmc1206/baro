@@ -175,6 +175,12 @@ export function Desktop() {
   const cur = list[pos];
   const heroFiles = useTodoFiles(cur ? [cur] : []).map[cur?.id ?? ""] ?? [];
   // 지금 할 일 제목과 맞는 노트 (그래프에서 진하게). 없으면 전부 같은 밝기
+  // 로컬 그래프를 맞출 빈 곳: 위 날짜 막대 아래 ~ 아래 도구 막대 위, 홈이면 오른쪽 카드 열 왼쪽까지 (좁은 창에서 카드가 화면 전체면 무시)
+  const freeArea = () => {
+    const box = (sel: string) => document.querySelector(sel)?.getBoundingClientRect();
+    const card = scr === "home" ? box(".dk-center")?.left : undefined;
+    return { left: padL, top: (box(".dk-top")?.bottom ?? 0) + 8, right: (card && card > innerWidth / 2 ? card : innerWidth - padR) - 20, bottom: (box(".dk-dock")?.top ?? innerHeight) - 8 };
+  };
   const related = useMemo(() => {
     const hit = cur ? rank(vault, cur.title).slice(0, 40) : [];
     return hit.length ? new Set(hit.map(d => d.file)) : null;
@@ -251,7 +257,7 @@ export function Desktop() {
 
       {/* 바탕 전체: Obsidian 노트 그래프가 천천히 떠다님. 지금 할 일과 관련된 노트는 진하게, 누르면 그 노트와 바로 연결된 노트만 화면 가득(로컬 그래프) + 노트 카드, 두 번 누르면 Obsidian (✕·Esc면 전체) */}
       <div className={`dk-bgraph${note ? " local" : ""}`}>
-        <NoteGraph docs={vault} matches={note ? null : related} selected={note ?? undefined} cacheKey="dk-bg" local={note ? 1 : 0} onSelect={setNote}
+        <NoteGraph docs={vault} matches={note ? null : related} selected={note ?? undefined} cacheKey="dk-bg" local={note ? 1 : 0} smooth fitArea={note ? freeArea : undefined} onSelect={setNote}
           onOpen={d => invoke("open_url", { url: `obsidian://open?path=${encodeURIComponent(d.file)}` })} />
       </div>
       {/* 고른 노트: 본문을 그대로 읽을 수 있는 카드 (스크롤). 비밀번호가 적힌 노트는 가림 */}

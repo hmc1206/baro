@@ -5,6 +5,8 @@
 //  - 로컬 그래프(⌘L): 선택한 노트에서 1·2단계 떨어진 노트만
 //  - 범례: 폴더 색, 클릭하면 그 폴더만 / 연결 없는 노트 숨기기 / 맞춤(⌘0)
 //  - ⌥+방향키: 고른 노트와 연결된 노트 중 그 방향에 있는 노트로 이동
+//  - smooth(바탕화면): 보여 줄 노트가 바뀌면 0.6초 동안 이어서 바뀜 (남는 노트는 제자리에서 새 자리로, 빠지는 노트는 흐려지고, 새 노트는 나타나며, 화면도 따라감)
+//  - fitArea: 전체 맞춤을 캔버스 전체 대신 이 화면 영역(창 좌표)에 맞춤 (막대·카드에 가리지 않게)
 //  - 노드 위치를 기억해 다시 열면 같은 모양으로 바로 보임. 움직임이 멈추면 다시 그리지 않음(CPU 절약)
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doc } from "./notes";
@@ -173,10 +175,16 @@ function build(docs: Doc[], cacheKey: string, local: boolean, partial: boolean, 
   return { nodes, edges, nbr, hub, warm: !local && known >= nodes.length * .8, local: partial, cacheKey };
 }
 
+type View = { zoom: number; ox: number; oy: number };
+type Area = { left: number; top: number; right: number; bottom: number };
+// 그래프가 바뀔 때의 전환: 시작 시각, 시작 화면, 남는 노트의 이전 위치, 빠지는 노트(흐려지며 사라짐)
+type Tween = { t0: number; from: View; pos: Map<string, [number, number]>; ghosts: { x: number; y: number; r: number; hue: number }[] };
+const TWEEN_MS = 600;
+const ease = (t: number) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const radius = (n: Node, zoom = 1) => (3 + Math.sqrt(n.deg) * 2.2) / Math.sqrt(Math.min(zoom, 1));
 
-export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", local = 0, onSelect, onOpen }: {
-  docs: Doc[]; matches: Set<string> | null; selected?: Doc; loading?: boolean; cacheKey?: string; local?: number;
+export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", local = 0, smooth = false, fitArea, onSelect, onOpen }: {
+  docs: Doc[]; matches: Set<string> | null; selected?: Doc; loading?: boolean; cacheKey?: string; local?: number; smooth?: boolean; fitArea?: () => Area | null;
   onSelect: (d: Doc) => void; onOpen: (d: Doc) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -200,15 +208,26 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [docs, keep, idx === null, cacheKey, hues, root >= 0]);
   // 화면 상태는 렌더링 없이 바뀌므로 ref에 보관. kick: 다음 프레임 그리기 예약
-  const st = useRef({ zoom: 1, ox: 0, oy: 0, alpha: 1, hover: -1, touched: false, refit: false, kick: () => {}, drag: null as null | { node: number; moved: boolean; sx: number; sy: number; ox: number; oy: number } });
-  const props = useRef({ matches, selected, onSelect, onOpen });
-  props.current = { matches, selected, onSelect, onOpen };
+  const st = useRef({ zoom: 1, ox: 0, oy: 0, alpha: 1, hover: -1, touched: false, refit: false, kick: () => {}, tw: null as Tween | null, drag: null as null | { node: number; moved: boolean; sx: number; sy: number; ox: number; oy: number } });
+  const props = useRef({ matches, selected, onSelect, onOpen, smooth, fitArea });
+  props.current = { matches, selected, onSelect, onOpen, smooth, fitArea };
+  const lastG = useRef<Graph | null>(null); // 바로 전에 그린 그래프 (전환 시작점)
 
   useEffect(() => {
     const c = canvas.current!;
     const ctx = c.getContext("2d")!;
     const s = st.current;
-    s.alpha = g.warm ? .08 : 1; s.zoom = 1; s.ox = 0; s.oy = 0; s.touched = false; s.hover = -1;
+    s.alpha = g.warm ? .08 : 1; s.touched = false; s.hover = -1; s.tw = null;
+    const prev = lastG.current; lastG.current = g;
+    if (props.current.smooth && prev && prev !== g && prev.nodes.length && g.nodes.length) {
+      // 화면은 그대로 두고 거기서부터 새 그래프로 이어서 바꿈. 로컬 그래프는 지금 보이는 자리에서 출발
+      const old = new Map(prev.nodes.map(n => [n.key, n]));
+      const pos = new Map<string, [number, number]>();
+      for (const n of g.nodes) { const o = old.get(n.key); if (!o) continue; pos.set(n.key, [o.x, o.y]); if (g.local) { n.x = o.x; n.y = o.y; } }
+      const keep = new Set(g.nodes.map(n => n.key));
+      const ghosts = prev.nodes.filter(n => !keep.has(n.key)).map(n => ({ x: n.x, y: n.y, r: radius(n), hue: n.hue }));
+      s.tw = { t0: performance.now(), from: { zoom: s.zoom, ox: s.ox, oy: s.oy }, pos, ghosts };
+    } else { s.zoom = 1; s.ox = 0; s.oy = 0; }
     let raf = 0, w = 0, h = 0;
     const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
     s.kick = kick;
@@ -268,22 +287,29 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       // 흐리게: 검색어와 안 맞는 노트, 마우스를 올린 노트와 연결 안 된 노트 (선택만으로는 흐리게 하지 않음)
       const dim = s.hover >= 0 ? g.nbr[s.hover] : null;
       const lit = (i: number) => (!m || m.has(g.nodes[i].key)) && (!dim || i === s.hover || dim.has(i));
+      // 전환 중: 남는 노트는 이전 자리 → 지금 자리, 새 노트는 점점 진하게, 빠지는 노트는 점점 흐리게
+      const tw = s.tw, e = tw ? ease(Math.min(1, (performance.now() - tw.t0) / TWEEN_MS)) : 1;
+      const P = g.nodes.map(n => { const f = tw?.pos.get(n.key); return f ? { x: f[0] + (n.x - f[0]) * e, y: f[1] + (n.y - f[1]) * e, a: 1 } : { x: n.x, y: n.y, a: e }; });
       ctx.clearRect(0, 0, w, h);
       ctx.save();
       ctx.translate(w / 2 + s.ox, h / 2 + s.oy); ctx.scale(s.zoom, s.zoom);
       ctx.lineWidth = 1 / s.zoom;
+      if (tw && e < 1) for (const q of tw.ghosts) {
+        ctx.globalAlpha = (1 - e) * .8; ctx.fillStyle = `hsl(${q.hue} 60% ${dark ? 62 : 48}%)`;
+        ctx.beginPath(); ctx.arc(q.x, q.y, q.r / Math.sqrt(Math.min(s.zoom, 1)), 0, Math.PI * 2); ctx.fill();
+      }
       for (const [i, j] of g.edges) {
         const on = focus >= 0 && (i === focus || j === focus);
-        ctx.globalAlpha = on ? .85 : 1;
+        ctx.globalAlpha = (on ? .85 : 1) * Math.min(P[i].a, P[j].a);
         ctx.strokeStyle = on ? accent : lit(i) && lit(j) ? (dark ? "rgba(255,255,255,.16)" : "rgba(27,34,48,.16)") : (dark ? "rgba(255,255,255,.04)" : "rgba(27,34,48,.04)");
-        ctx.beginPath(); ctx.moveTo(g.nodes[i].x, g.nodes[i].y); ctx.lineTo(g.nodes[j].x, g.nodes[j].y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(P[i].x, P[i].y); ctx.lineTo(P[j].x, P[j].y); ctx.stroke();
       }
       ctx.globalAlpha = 1;
       g.nodes.forEach((n, i) => {
         const on = lit(i);
-        ctx.globalAlpha = on ? 1 : .15;
+        ctx.globalAlpha = (on ? 1 : .15) * P[i].a;
         ctx.fillStyle = `hsl(${n.hue} 60% ${dark ? 62 : 48}%)`;
-        ctx.beginPath(); ctx.arc(n.x, n.y, radius(n, s.zoom), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom), 0, Math.PI * 2); ctx.fill();
         if (i === selI) { ctx.strokeStyle = text; ctx.lineWidth = 2 / s.zoom; ctx.stroke(); ctx.lineWidth = 1 / s.zoom; }
       });
       // 이름: 확대했을 때 전부, 아니면 선택·이웃·연결 많은 노드만
@@ -292,9 +318,9 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       g.nodes.forEach((n, i) => {
         const show = i === focus || (near?.has(i) ?? false) || (s.zoom > 1.4 && lit(i)) || (n.deg >= g.hub && lit(i) && !dim) || (g.nodes.length <= 40 && lit(i)) || (m !== null && m.has(n.key) && m.size < 25);
         if (!show) return;
-        ctx.globalAlpha = lit(i) ? 1 : .3;
+        ctx.globalAlpha = (lit(i) ? 1 : .3) * e; // 이름은 전환이 끝나 갈수록 나타남
         ctx.fillStyle = i === focus ? text : muted;
-        ctx.fillText(n.doc.name, n.x, n.y + radius(n, s.zoom) + 12 / s.zoom);
+        ctx.fillText(n.doc.name, P[i].x, P[i].y + radius(n, s.zoom) + 12 / s.zoom);
       });
       ctx.restore(); ctx.globalAlpha = 1;
     };
@@ -303,18 +329,27 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       if (s.touched || !g.nodes.length || !w) return;
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       for (const n of g.nodes) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
-      const top = legend.current ? legend.current.offsetHeight + 8 : 0; // 범례 아래부터 맞춤
-      const z = Math.min(2, (w - 40) / Math.max(x1 - x0, 1), (h - 50 - top) / Math.max(y1 - y0, 1));
-      s.zoom = z; s.ox = -(x0 + x1) / 2 * z; s.oy = -(y0 + y1) / 2 * z + top / 2;
+      // 맞출 영역: fitArea가 있으면 그 화면 영역, 없으면 범례 아래 캔버스 전체. (dx, dy) = 영역 가운데 - 캔버스 가운데
+      const top = legend.current ? legend.current.offsetHeight + 8 : 0;
+      let aw = w, ah = h - top, dx = 0, dy = top / 2;
+      const a = props.current.fitArea?.();
+      if (a) { const r = c.getBoundingClientRect(); aw = a.right - a.left; ah = a.bottom - a.top; dx = (a.left + a.right) / 2 - (r.left + r.width / 2); dy = (a.top + a.bottom) / 2 - (r.top + r.height / 2); }
+      const z = Math.min(2, (aw - 40) / Math.max(x1 - x0, 1), (ah - 50) / Math.max(y1 - y0, 1));
+      const to = { zoom: z, ox: -(x0 + x1) / 2 * z + dx, oy: -(y0 + y1) / 2 * z + dy };
+      // 전환 중이면 시작 화면에서 맞춘 화면으로 이어서 (맞춘 화면도 노드가 움직이며 바뀌므로 매 프레임 다시 계산)
+      const tw = s.tw, e = tw ? ease(Math.min(1, (performance.now() - tw.t0) / TWEEN_MS)) : 1;
+      const f = tw?.from ?? to;
+      s.zoom = f.zoom + (to.zoom - f.zoom) * e; s.ox = f.ox + (to.ox - f.ox) * e; s.oy = f.oy + (to.oy - f.oy) * e;
     };
     // 움직이는 동안만 매 프레임 계산·그리기. 멈추면 위치를 저장하고 다음 변화(마우스·선택·크기)까지 쉼
     function frame() {
       raf = 0;
       const moving = s.alpha > .002;
       if (moving) tick();
-      if (moving || s.refit) { s.refit = false; fit(); }
+      if (moving || s.refit || s.tw) { s.refit = false; fit(); }
       draw();
-      if (s.alpha > .002) kick();
+      if (s.tw && performance.now() - s.tw.t0 >= TWEEN_MS) s.tw = null;
+      if (s.alpha > .002 || s.tw) kick();
       else if (moving) savePos(g);
     }
     kick();
@@ -333,7 +368,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const down = (e: MouseEvent) => {
       e.preventDefault();
       const i = hit(e);
-      s.touched = true;
+      s.touched = true; s.tw = null;
       s.drag = { node: i, moved: false, sx: e.clientX, sy: e.clientY, ox: s.ox, oy: s.oy };
       if (i >= 0) { g.nodes[i].fixed = true; s.alpha = Math.max(s.alpha, .3); }
       kick();
@@ -361,7 +396,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const dbl = (e: MouseEvent) => { const i = hit(e); if (i >= 0) props.current.onOpen(g.nodes[i].doc); };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      s.touched = true;
+      s.touched = true; s.tw = null;
       const r = c.getBoundingClientRect(), mx = e.clientX - r.left - w / 2, my = e.clientY - r.top - h / 2;
       const z = Math.min(4, Math.max(.2, s.zoom * Math.exp(-e.deltaY * .002)));
       // 마우스 위치를 기준으로 확대
@@ -414,7 +449,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const c = canvas.current;
     if (!n || !c) return;
     const s = st.current, r = c.getBoundingClientRect();
-    if (!s.touched && s.alpha > .002) return; // 아직 전체 맞춤 중이면 그대로 둠
+    if ((!s.touched && s.alpha > .002) || s.tw) return; // 아직 전체 맞춤·전환 중이면 그대로 둠
     const sx = n.x * s.zoom + s.ox, sy = n.y * s.zoom + s.oy;
     if (Math.abs(sx) > r.width / 2 - 40 || Math.abs(sy) > r.height / 2 - 40) { s.touched = true; s.ox = -n.x * s.zoom; s.oy = -n.y * s.zoom; s.kick(); }
   }, [selected, g]);
