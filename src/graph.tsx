@@ -5,6 +5,7 @@
 //  - 로컬 그래프(⌘L): 선택한 노트에서 1·2단계 떨어진 노트만
 //  - 범례: 폴더 색, 클릭하면 그 폴더만 / 연결 없는 노트 숨기기 / 맞춤(⌘0)
 //  - ⌥+방향키: 고른 노트와 연결된 노트 중 그 방향에 있는 노트로 이동
+//  - zoomOnClick(바탕화면): 노트를 누르면 그 노트로 부드럽게 확대, 빈 곳 더블클릭·Esc면 다시 전체
 //  - 노드 위치를 기억해 다시 열면 같은 모양으로 바로 보임. 움직임이 멈추면 다시 그리지 않음(CPU 절약)
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doc } from "./notes";
@@ -175,8 +176,11 @@ function build(docs: Doc[], cacheKey: string, local: boolean, partial: boolean, 
 
 const radius = (n: Node, zoom = 1) => (3 + Math.sqrt(n.deg) * 2.2) / Math.sqrt(Math.min(zoom, 1));
 
-export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", local = 0, onSelect, onOpen }: {
-  docs: Doc[]; matches: Set<string> | null; selected?: Doc; loading?: boolean; cacheKey?: string; local?: number;
+type View = { zoom: number; ox: number; oy: number };
+const ease = (t: number) => 1 - (1 - t) ** 3;
+
+export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", local = 0, zoomOnClick = false, onSelect, onOpen }: {
+  docs: Doc[]; matches: Set<string> | null; selected?: Doc; loading?: boolean; cacheKey?: string; local?: number; zoomOnClick?: boolean;
   onSelect: (d: Doc) => void; onOpen: (d: Doc) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -200,15 +204,15 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [docs, keep, idx === null, cacheKey, hues, root >= 0]);
   // 화면 상태는 렌더링 없이 바뀌므로 ref에 보관. kick: 다음 프레임 그리기 예약
-  const st = useRef({ zoom: 1, ox: 0, oy: 0, alpha: 1, hover: -1, touched: false, refit: false, kick: () => {}, drag: null as null | { node: number; moved: boolean; sx: number; sy: number; ox: number; oy: number } });
-  const props = useRef({ matches, selected, onSelect, onOpen });
-  props.current = { matches, selected, onSelect, onOpen };
+  const st = useRef({ zoom: 1, ox: 0, oy: 0, alpha: 1, hover: -1, touched: false, refit: false, kick: () => {}, anim: null as null | { from: View; to: View; t0: number }, drag: null as null | { node: number; moved: boolean; sx: number; sy: number; ox: number; oy: number } });
+  const props = useRef({ matches, selected, onSelect, onOpen, zoomOnClick });
+  props.current = { matches, selected, onSelect, onOpen, zoomOnClick };
 
   useEffect(() => {
     const c = canvas.current!;
     const ctx = c.getContext("2d")!;
     const s = st.current;
-    s.alpha = g.warm ? .08 : 1; s.zoom = 1; s.ox = 0; s.oy = 0; s.touched = false; s.hover = -1;
+    s.alpha = g.warm ? .08 : 1; s.zoom = 1; s.ox = 0; s.oy = 0; s.touched = false; s.hover = -1; s.anim = null;
     let raf = 0, w = 0, h = 0;
     const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
     s.kick = kick;
@@ -299,20 +303,30 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       ctx.restore(); ctx.globalAlpha = 1;
     };
     // 사용자가 움직이기 전까지는 전체가 화면에 들어오게 확대 비율을 맞춤
-    const fit = () => {
-      if (s.touched || !g.nodes.length || !w) return;
+    const fitView = (): View | null => {
+      if (!g.nodes.length || !w) return null;
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       for (const n of g.nodes) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
       const top = legend.current ? legend.current.offsetHeight + 8 : 0; // 범례 아래부터 맞춤
       const z = Math.min(2, (w - 40) / Math.max(x1 - x0, 1), (h - 50 - top) / Math.max(y1 - y0, 1));
-      s.zoom = z; s.ox = -(x0 + x1) / 2 * z; s.oy = -(y0 + y1) / 2 * z + top / 2;
+      return { zoom: z, ox: -(x0 + x1) / 2 * z, oy: -(y0 + y1) / 2 * z + top / 2 };
     };
+    const fit = () => { const v = !s.touched && fitView(); if (v) Object.assign(s, v); };
+    // 지금 보기에서 to까지 0.4초 동안 부드럽게
+    const glide = (to: View) => { s.touched = true; s.anim = { from: { zoom: s.zoom, ox: s.ox, oy: s.oy }, to, t0: performance.now() }; kick(); };
+    const zoomTo = (n: Node) => { const z = Math.min(4, Math.max(2.2, s.zoom * 1.6)); glide({ zoom: z, ox: -n.x * z, oy: -n.y * z }); };
+    const unzoom = () => { const v = fitView(); if (v) glide(v); s.touched = false; };
     // 움직이는 동안만 매 프레임 계산·그리기. 멈추면 위치를 저장하고 다음 변화(마우스·선택·크기)까지 쉼
     function frame() {
       raf = 0;
       const moving = s.alpha > .002;
       if (moving) tick();
       if (moving || s.refit) { s.refit = false; fit(); }
+      if (s.anim) {
+        const { from: a, to: b, t0 } = s.anim, k = Math.min(1, (performance.now() - t0) / 400), e = ease(k);
+        s.zoom = a.zoom + (b.zoom - a.zoom) * e; s.ox = a.ox + (b.ox - a.ox) * e; s.oy = a.oy + (b.oy - a.oy) * e;
+        if (k < 1) kick(); else s.anim = null;
+      }
       draw();
       if (s.alpha > .002) kick();
       else if (moving) savePos(g);
@@ -333,7 +347,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const down = (e: MouseEvent) => {
       e.preventDefault();
       const i = hit(e);
-      s.touched = true;
+      s.touched = true; s.anim = null;
       s.drag = { node: i, moved: false, sx: e.clientX, sy: e.clientY, ox: s.ox, oy: s.oy };
       if (i >= 0) { g.nodes[i].fixed = true; s.alpha = Math.max(s.alpha, .3); }
       kick();
@@ -355,13 +369,13 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const up = () => {
       const d = s.drag; s.drag = null;
       if (!d) return;
-      if (d.node >= 0) { g.nodes[d.node].fixed = false; if (!d.moved) props.current.onSelect(g.nodes[d.node].doc); }
+      if (d.node >= 0) { g.nodes[d.node].fixed = false; if (!d.moved) { if (props.current.zoomOnClick) zoomTo(g.nodes[d.node]); props.current.onSelect(g.nodes[d.node].doc); } }
       kick();
     };
-    const dbl = (e: MouseEvent) => { const i = hit(e); if (i >= 0) props.current.onOpen(g.nodes[i].doc); };
+    const dbl = (e: MouseEvent) => { const i = hit(e); if (i >= 0) props.current.onOpen(g.nodes[i].doc); else if (props.current.zoomOnClick) unzoom(); };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      s.touched = true;
+      s.touched = true; s.anim = null;
       const r = c.getBoundingClientRect(), mx = e.clientX - r.left - w / 2, my = e.clientY - r.top - h / 2;
       const z = Math.min(4, Math.max(.2, s.zoom * Math.exp(-e.deltaY * .002)));
       // 마우스 위치를 기준으로 확대
@@ -371,6 +385,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const leave = () => { s.hover = -1; kick(); };
     // ⌘0: 전체가 보이게 맞춤 / ⌥+방향키: 연결된 노트 중 그 방향에 있는 노트로 이동
     const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && props.current.zoomOnClick && s.touched) { unzoom(); return; } // 바탕화면의 Esc(카드 닫기)는 그대로
       if (e.metaKey && e.code === "Digit0") { e.preventDefault(); s.touched = false; s.refit = true; kick(); return; }
       const dir = e.altKey && !e.metaKey && ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
       if (!dir) return;
@@ -414,7 +429,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     const c = canvas.current;
     if (!n || !c) return;
     const s = st.current, r = c.getBoundingClientRect();
-    if (!s.touched && s.alpha > .002) return; // 아직 전체 맞춤 중이면 그대로 둠
+    if ((!s.touched && s.alpha > .002) || s.anim) return; // 아직 전체 맞춤 중이거나 확대 중이면 그대로 둠
     const sx = n.x * s.zoom + s.ox, sy = n.y * s.zoom + s.oy;
     if (Math.abs(sx) > r.width / 2 - 40 || Math.abs(sy) > r.height / 2 - 40) { s.touched = true; s.ox = -n.x * s.zoom; s.oy = -n.y * s.zoom; s.kick(); }
   }, [selected, g]);

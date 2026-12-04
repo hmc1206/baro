@@ -249,9 +249,9 @@ export function Desktop() {
         </div>
       </header>
 
-      {/* 바탕 전체: Obsidian 노트 그래프가 천천히 떠다님. 지금 할 일과 관련된 노트는 진하게, 누르면 노트 카드, 두 번 누르면 Obsidian */}
+      {/* 바탕 전체: Obsidian 노트 그래프가 천천히 떠다님. 지금 할 일과 관련된 노트는 진하게, 누르면 그 노트로 확대 + 노트 카드, 두 번 누르면 Obsidian (빈 곳 두 번·Esc면 전체) */}
       <div className="dk-bgraph">
-        <NoteGraph docs={vault} matches={related} selected={note ?? undefined} cacheKey="dk-bg" onSelect={setNote}
+        <NoteGraph docs={vault} matches={related} selected={note ?? undefined} cacheKey="dk-bg" zoomOnClick onSelect={setNote}
           onOpen={d => invoke("open_url", { url: `obsidian://open?path=${encodeURIComponent(d.file)}` })} />
       </div>
       {/* 고른 노트: 본문을 그대로 읽을 수 있는 카드 (스크롤). 비밀번호가 적힌 노트는 가림 */}
