@@ -3,6 +3,11 @@
 use std::time::Duration;
 
 const TRIGGERS: &[&str] = &["요즘", "최근", "오늘", "뉴스", "이슈", "실시간", "현재", "최신"];
+// 이 말이 있으면 바로 검색. 나머지(최근·오늘·현재·최신)는 흔한 말이라 소식을 묻는 말이 함께 있을 때만
+const STRONG: &[&str] = &["요즘", "뉴스", "이슈", "실시간"];
+const NEWSY: &[&str] = &["소식", "상황", "동향", "근황", "트렌드", "사건", "사고", "논란", "발표", "출시", "화제", "속보", "전망", "시황", "주가", "환율", "날씨", "기사", "일어난", "생긴"];
+// 코드·내 파일·노트를 묻는 질문이면 "뉴스"라고 직접 쓰지 않는 한 검색하지 않음 (예: "최근 수정한 파일", "깃허브 이슈 만들기")
+const OTHER: &[&str] = &["코드", "함수", "에러", "오류", "버그", "파일", "폴더", "노트", "설정", "명령어", "변수", "컴파일", "깃허브", "github", "git", "커밋", "현재 시간", "날짜", "몇 시"];
 // 키워드로 쓰지 않을 흔한 말 (질문 말투)
 const FILLER: &[&str] = &["뭐야", "뭐지", "뭐가", "뭐", "알려줘", "알려", "알려줄래", "어때", "어떤", "어떻게", "무슨", "있어", "있나", "있니", "좀",
     "대해", "대해서", "관련", "관한", "대한", "말해줘", "정리해줘", "보여줘", "해줘", "the", "what", "is", "news"];
@@ -13,7 +18,21 @@ pub struct Article { pub title: String, pub source: String, pub time: String, pu
 
 // 질문에 뉴스가 필요한 말이 들어 있는지
 pub fn detect(q: &str) -> bool {
-    TRIGGERS.iter().any(|t| q.contains(t))
+    if !TRIGGERS.iter().any(|t| q.contains(t)) { return false; }
+    if q.contains("뉴스") { return true; }
+    let low = q.to_lowercase();
+    if OTHER.iter().any(|w| mentions(&low, w)) { return false; }
+    STRONG.iter().any(|t| q.contains(t)) || NEWSY.iter().any(|w| q.contains(w))
+}
+
+// OTHER 단어가 다른 말의 일부가 아니라 그 말로 쓰였나: 영어는 앞뒤가 글자가 아니어야(digital의 git ✗), "노트북"의 노트 ✗
+fn mentions(low: &str, w: &str) -> bool {
+    low.match_indices(w).any(|(i, _)| {
+        let (before, after) = (&low[..i], &low[i + w.len()..]);
+        if w.is_ascii() {
+            !before.chars().last().is_some_and(|c| c.is_ascii_alphanumeric()) && !after.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        } else { !(w == "노트" && after.starts_with('북')) }
+    })
 }
 
 // 질문 → 뉴스 검색어. 트리거·질문 말투를 빼고 남은 말. 비면 주요 뉴스
@@ -240,8 +259,16 @@ mod tests {
 
     #[test]
     fn detects_news_words() {
-        for q in ["요즘 이슈 뭐야?", "최근 AI 소식", "오늘 날씨 뉴스", "실시간 검색", "현재 상황", "최신 아이폰"] { assert!(detect(q), "{q}"); }
+        for q in ["요즘 이슈 뭐야?", "최근 AI 소식", "오늘 날씨 뉴스", "실시간 검색", "현재 상황", "최신 아이폰 출시", "뉴스", "코드 관련 뉴스 알려줘",
+            "최근 노트북 출시 소식", "요즘 노트북 추천", "최근 digital 트렌드"] { assert!(detect(q), "{q}"); }
         for q in ["SSH 키 설정 방법", "1+1은?", "파이썬 리스트 정렬"] { assert!(!detect(q), "{q}"); }
+    }
+
+    #[test]
+    fn ordinary_words_do_not_trigger() {
+        for q in ["최근 수정한 파일 찾는 법", "오늘 날짜 알려줘", "현재 시간 몇 시야", "최신 버전으로 업데이트하는 명령어", "깃허브 이슈 만드는 법", "현재 폴더 보기", "오늘 할 일 정리해줘", "최근 노트 요약", "최근 git 커밋 보기"] {
+            assert!(!detect(q), "{q}");
+        }
     }
 
     #[test]
