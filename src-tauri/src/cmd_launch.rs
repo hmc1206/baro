@@ -57,7 +57,12 @@ pub fn launch(path: String, st: State<AppState>, app: AppHandle) -> Result<(), S
 // 파일 열기 (사용 기록에는 남기지 않음)
 #[tauri::command]
 pub fn open_path(path: String, app: AppHandle) -> Result<(), String> {
-    open::that_detached(&path).map_err(|e| e.to_string())?;
+    // Vault 안의 노트(.md)는 기본 앱(PyCharm 등) 대신 Obsidian으로
+    let vault = config::load_plain(&config_file(&app)).map(|c| c.vault_dir).unwrap_or_default();
+    match obsidian_url(&path, &vault) {
+        Some(url) => open::that_detached(&url),
+        None => open::that_detached(&path),
+    }.map_err(|e| e.to_string())?;
     dismiss(&app);
     Ok(())
 }
@@ -164,4 +169,40 @@ pub async fn window_layout(kind: String, app: AppHandle, win: WebviewWindow) -> 
         (wa.size.width as f64 / s) as i32, (wa.size.height as f64 / s) as i32);
     dismiss(&app);
     system::layout(pid, &kind, area)
+}
+
+// Vault 안의 .md 파일이면 obsidian://open 주소. 한글 경로는 NFC/NFD가 섞일 수 있어 둘 다 NFC로 맞춰 비교
+pub fn obsidian_url(path: &str, vault: &str) -> Option<String> {
+    use unicode_normalization::UnicodeNormalization;
+    let v = vault.trim().trim_end_matches('/');
+    if v.is_empty() || !path.to_lowercase().ends_with(".md") { return None; }
+    let (p, v): (String, String) = (path.nfc().collect(), v.nfc().collect());
+    if !p.starts_with(&format!("{v}/")) { return None; }
+    let enc: String = path.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => (b as char).to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect();
+    Some(format!("obsidian://open?path={enc}"))
+}
+
+#[cfg(test)]
+mod obsidian_tests {
+    use super::obsidian_url;
+    #[test]
+    fn md_in_vault_opens_in_obsidian() {
+        let v = "/Volumes/Disk/MyBrain";
+        assert_eq!(obsidian_url("/Volumes/Disk/MyBrain/a b.md", v).as_deref(), Some("obsidian://open?path=/Volumes/Disk/MyBrain/a%20b.md"));
+        assert!(obsidian_url("/Volumes/Disk/MyBrain/노트.MD", "/Volumes/Disk/MyBrain/").is_some());
+        // NFD 경로(Mac 원본 파일명)도 Vault 안으로 판단
+        let nfd: String = { use unicode_normalization::UnicodeNormalization; "/Volumes/Disk/MyBrain/한글.md".nfd().collect() };
+        assert!(obsidian_url(&nfd, v).is_some());
+    }
+    #[test]
+    fn others_use_default_app() {
+        let v = "/Volumes/Disk/MyBrain";
+        assert!(obsidian_url("/Users/me/README.md", v).is_none());
+        assert!(obsidian_url("/Volumes/Disk/MyBrain/a.pdf", v).is_none());
+        assert!(obsidian_url("/Volumes/Disk/MyBrainX/a.md", v).is_none());
+        assert!(obsidian_url("/Volumes/Disk/MyBrain/a.md", "").is_none());
+    }
 }

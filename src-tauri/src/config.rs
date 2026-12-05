@@ -215,8 +215,7 @@ fn create_default(path: &Path) -> Config {
     c
 }
 
-// 키체인 없이 파일 내용 그대로 읽음 (평가 테스트용)
-#[cfg(test)]
+// 키체인 없이 파일 내용 그대로 읽음 (평가 테스트, 비밀이 필요 없는 설정 읽기)
 pub fn load_plain(path: &Path) -> Result<Config, String> { Ok(parse(path)?.map(|(_, c)| c).unwrap_or_default()) }
 
 // 파일이 없으면 기본값으로 만들고, 형식이 잘못됐으면 덮어쓰지 않고 오류를 돌려줌
