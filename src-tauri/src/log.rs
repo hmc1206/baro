@@ -30,6 +30,7 @@ fn stamp() -> String {
 // 한 줄 기록 (실패해도 앱 동작에는 영향 없음). 개발 중에는 터미널에도 출력
 pub fn write(msg: &str) {
     eprintln!("{msg}");
+    if cfg!(test) { return; } // 테스트가 실제 로그 파일에 쓰지 않게
     let Some(p) = path() else { return };
     if let Some(dir) = p.parent() { let _ = std::fs::create_dir_all(dir); }
     if std::fs::metadata(&p).map(|m| m.len() > MAX).unwrap_or(false) {

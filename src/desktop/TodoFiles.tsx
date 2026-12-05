@@ -10,6 +10,9 @@ export type Linked = { path: string; exists: boolean };
 const nfc = (p: string) => p.normalize("NFC");
 const base = (p: string) => nfc(p).split("/").pop() ?? p;
 
+const CHANGED = "todo-files-changed";
+const notify = () => { window.dispatchEvent(new Event(CHANGED)); };
+
 // 보이는 할 일들의 연결 파일을 불러오고, 추가·삭제는 먼저 화면에 반영한 뒤 저장 (실패하면 다시 불러옴)
 export function useTodoFiles(events: CalEvent[]) {
   const [map, setMap] = useState<Record<string, Linked[]>>({});
@@ -20,13 +23,15 @@ export function useTodoFiles(events: CalEvent[]) {
     invoke<Record<string, Linked[]>>("todo_files", { ids }).then(setMap).catch(() => setMap({}));
   }, [key]);
   useEffect(reload, [reload]);
+  // 홈과 할 일 화면이 각자 이 훅을 쓰므로, 저장이 끝나면 알려서 다른 쪽도 다시 불러오게 함
+  useEffect(() => { window.addEventListener(CHANGED, reload); return () => window.removeEventListener(CHANGED, reload); }, [reload]);
   const add = (id: string, path: string) => {
     setMap(m => (m[id] ?? []).some(f => f.path === path) ? m : { ...m, [id]: [...(m[id] ?? []), { path, exists: true }] });
-    invoke("todo_file_add", { id, path }).catch(reload);
+    invoke("todo_file_add", { id, path }).then(notify, reload);
   };
   const remove = (id: string, path: string) => {
     setMap(m => { const v = (m[id] ?? []).filter(f => f.path !== path); const n = { ...m }; if (v.length) n[id] = v; else delete n[id]; return n; });
-    invoke("todo_file_remove", { id, path }).catch(reload);
+    invoke("todo_file_remove", { id, path }).then(notify, reload);
   };
   return { map, add, remove };
 }
