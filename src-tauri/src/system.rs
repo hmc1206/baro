@@ -105,14 +105,31 @@ pub fn find_files_wide(q: &str, n: usize) -> Vec<String> {
 }
 
 // 파일 찾기 화면을 검색어 없이 열 때: 최근 90일에 바뀐 파일을 최근 순으로 (폴더 제외).
-// 홈 전체는 느려서(수 초) 사용자 폴더와 외장 디스크만, 각 위치를 동시에 찾고 2분 동안 결과를 재사용
+// 홈 전체는 느려서(수 초) 사용자 폴더와 외장 디스크만, 각 위치를 동시에 찾음.
+// 처음 한 번은 1~7초 걸려서, 앱을 켠 뒤 뒤에서 미리 만들어 두고(warm_recent) 그 뒤로는 묵은 결과를 바로 주면서 뒤에서 새로 고침
+type RecentCache = Option<(std::time::Instant, Vec<String>)>;
+static RECENT: std::sync::Mutex<RecentCache> = std::sync::Mutex::new(None);
+static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const RECENT_FRESH_SECS: u64 = 120;
+
 pub fn recent_files(n: usize) -> Vec<String> {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    static CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
-    if let Some((at, v)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-        if at.elapsed() < Duration::from_secs(120) { return v.clone(); }
+    use std::sync::atomic::Ordering;
+    let cached = RECENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    if let Some((at, v)) = cached {
+        if at.elapsed().as_secs() >= RECENT_FRESH_SECS && !REFRESHING.swap(true, Ordering::SeqCst) {
+            std::thread::spawn(move || { scan_recent(n); REFRESHING.store(false, Ordering::SeqCst); });
+        }
+        return v;
     }
+    scan_recent(n)
+}
+
+// 앱을 켠 직후 뒤에서 미리 만들어 둠 (파일 고르기·파일 찾기를 처음 열 때 기다리지 않게)
+pub fn warm_recent() {
+    std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(4)); recent_files(4000); });
+}
+
+fn scan_recent(n: usize) -> Vec<String> {
     let mut roots: Vec<std::path::PathBuf> = dirs::home_dir().into_iter()
         .flat_map(|h| ["Desktop", "Downloads", "Documents", "Pictures", "Movies", "Music"].map(|d| h.join(d)))
         .filter(|p| p.is_dir()).collect();
@@ -132,7 +149,7 @@ pub fn recent_files(n: usize) -> Vec<String> {
         .collect();
     out.sort_by_key(|a| std::cmp::Reverse(a.0));
     let v: Vec<String> = out.into_iter().take(n).map(|(_, l)| l).collect();
-    *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), v.clone()));
+    *RECENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((std::time::Instant::now(), v.clone()));
     v
 }
 

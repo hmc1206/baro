@@ -233,6 +233,7 @@ fn main() {
             if let Ok(b) = std::fs::read(usage_file(&h)) {
                 if let Ok(u) = serde_json::from_slice(&b) { *h.state::<AppState>().usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = u; }
             }
+            system::warm_recent(); // 최근 파일 목록을 미리 만들어 둠
             morning::start(h.clone());
             // 인덱싱과 아이콘 캐시 생성은 백그라운드에서
             std::thread::spawn(move || {
