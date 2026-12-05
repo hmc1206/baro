@@ -93,7 +93,9 @@ pub async fn notion_page_text(account: String, page: String, app: AppHandle) -> 
 
 #[tauri::command]
 pub async fn notion_page_set_text(account: String, page: String, text: String, app: AppHandle) -> Result<(), String> {
-    notion::set_page_text(&notion_accounts(&app)?, &account, &page, &text).await
+    let r = notion::set_page_text(&notion_accounts(&app)?, &account, &page, &text).await;
+    if r.is_ok() { morning::poke(); }
+    r
 }
 
 // 할 일 복사 (다른 날로): 같은 DB에 새 페이지, 완료는 미완료. 돌려주는 글이 있으면 본문 복사 실패 안내

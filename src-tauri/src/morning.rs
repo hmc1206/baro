@@ -2,6 +2,7 @@
 // iCloud로 아이폰에 동기화돼서, Mac이 꺼져 있어도 아침에 아이폰이 알려 줌. 같은 날 것이 있으면 내용만 고치고, 지난 날 것은 완료 처리
 use crate::{config, notion, timetree};
 use chrono::{Duration as Days, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
@@ -12,7 +13,7 @@ const LIST: &str = "Baro";
 const BACK_DAYS: i64 = 30; // 밀린 일을 찾는 범위 (바탕화면 할 일 보드와 같음)
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Item { pub time: Option<String>, pub title: String }
+pub struct Item { pub time: Option<String>, pub title: String, pub id: String, pub account: String, pub note: Option<String> }
 
 fn day_of(s: &str) -> &str { s.get(..10).unwrap_or(s) }
 
@@ -26,24 +27,39 @@ pub fn pick(events: &[notion::Event], day: &str) -> (Vec<Item>, Vec<Item>) {
         let title = e.title.trim().to_string();
         if title.is_empty() { continue; }
         if end < day {
-            if e.done == Some(false) { late.push(Item { time: None, title }); }
+            if e.done == Some(false) { late.push(Item { time: None, title, id: e.id.clone(), account: e.account.clone(), note: None }); }
         } else if s <= day && e.done != Some(true) {
             // 여러 날 일정이 이어지는 날에는 시각 없이
             let time = if s == day && e.start.len() > 10 { e.start.get(11..16).map(str::to_string) } else { None };
-            today.push(Item { time, title });
+            today.push(Item { time, title, id: e.id.clone(), account: e.account.clone(), note: None });
         }
     }
     (today, late)
 }
 
-// (알림 이름, 메모). 한 줄에 하나: "• 12:00 제목" / "• (밀림) 제목"
+// 세부사항(노션 본문)의 첫 줄만 짧게. 목록 기호·체크박스·제목 기호는 떼고 40자까지
+pub fn first_line(text: &str) -> Option<String> {
+    let line = text.lines().map(|l| {
+        let mut l = l.trim();
+        for m in ["- [ ]", "- [x]", "[ ]", "[x]", "-", "*", "•"] { if let Some(r) = l.strip_prefix(m) { l = r.trim_start(); break; } }
+        l.trim_start_matches('#').trim()
+    }).find(|l| !l.is_empty())?;
+    let short: String = line.chars().take(40).collect();
+    Some(if line.chars().count() > 40 { format!("{short}…") } else { short })
+}
+
+fn line(head: String, i: &Item) -> String {
+    match &i.note { Some(n) => format!("{head} — {n}"), None => head }
+}
+
+// (알림 이름, 메모). 한 줄에 하나: "• 12:00 제목 — 세부사항 첫 줄" / "• (밀림) 제목"
 pub fn summary(today: &[Item], late: &[Item]) -> (String, String) {
     let name = format!("오늘 할 일 {} · 밀린 일 {}", today.len(), late.len());
     let mut lines: Vec<String> = today.iter().map(|i| match &i.time {
-        Some(t) => format!("• {t} {}", i.title),
-        None => format!("• {}", i.title),
+        Some(t) => line(format!("• {t} {}", i.title), i),
+        None => line(format!("• {}", i.title), i),
     }).collect();
-    lines.extend(late.iter().map(|i| format!("• (밀림) {}", i.title)));
+    lines.extend(late.iter().map(|i| line(format!("• (밀림) {}", i.title), i)));
     if lines.is_empty() { lines.push("• 오늘 할 일이 없어요".into()); }
     (name, lines.join("\n"))
 }
@@ -174,11 +190,21 @@ async fn refresh(app: &AppHandle) -> Result<(), String> {
     events.extend(tt);
     // 읽기에 실패했는데 일부만 보고 "할 일 없음"으로 덮어쓰지 않도록
     if failed || (!terrs.is_empty() && events.is_empty()) { return Err("할 일을 다 읽지 못해 미리 알림을 건드리지 않았어요".into()); }
+    let mut picked: Vec<(Vec<Item>, Vec<Item>)> = days.iter().map(|d| pick(&events, &d.to_string())).collect();
+    // 노션 할 일은 세부사항 첫 줄을 붙임 (못 읽으면 제목만)
+    let notion_names: Vec<&str> = c.notion_accounts.iter().map(|a| a.name.as_str()).collect();
+    let mut want: Vec<(String, String)> = picked.iter().flat_map(|(t, l)| t.iter().chain(l))
+        .filter(|i| notion_names.contains(&i.account.as_str())).map(|i| (i.account.clone(), i.id.clone())).collect();
+    want.sort(); want.dedup();
+    let accts = &c.notion_accounts;
+    let notes: HashMap<String, String> = futures_util::stream::iter(want)
+        .map(|(a, id)| async move { let t = notion::page_text(accts, &a, &id).await.ok(); (id, t.and_then(|t| first_line(&t.text))) })
+        .buffer_unordered(3).filter_map(|(id, n)| async move { n.map(|n| (id, n)) }).collect().await;
+    for (t, l) in &mut picked { for i in t.iter_mut().chain(l.iter_mut()) { i.note = notes.get(&i.id).cloned(); } }
     let mut rows = vec![];
     let mut keys = vec![];
-    for d in &days {
-        let (today, late) = pick(&events, &d.to_string());
-        let row = day_args(*d, at, &today, &late);
+    for (d, (today, late)) in days.iter().zip(&picked) {
+        let row = day_args(*d, at, today, late);
         keys.push((d.to_string(), row.join("\u{1}")));
         rows.push(row);
     }
@@ -218,7 +244,7 @@ mod tests {
         notion::Event { id: title.into(), title: title.into(), start: start.into(), end: end.map(Into::into), done, url: String::new(),
             account: String::new(), color: String::new(), db: String::new(), db_id: String::new() }
     }
-    fn it(time: Option<&str>, title: &str) -> Item { Item { time: time.map(Into::into), title: title.into() } }
+    fn it(time: Option<&str>, title: &str) -> Item { Item { time: time.map(Into::into), title: title.into(), id: title.into(), account: String::new(), note: None } }
 
     #[test]
     fn picks_day_and_late_like_the_board() {
@@ -242,9 +268,20 @@ mod tests {
         let (name, body) = summary(&[it(Some("12:00"), "점심"), it(None, "과제")], &[it(None, "밀린 일")]);
         assert_eq!(name, "오늘 할 일 2 · 밀린 일 1");
         assert_eq!(body, "• 12:00 점심\n• 과제\n• (밀림) 밀린 일");
+        let mut noted = it(Some("09:00"), "회의");
+        noted.note = Some("3층 회의실".into());
+        assert_eq!(summary(&[noted], &[]).1, "• 09:00 회의 — 3층 회의실");
         let (name, body) = summary(&[], &[]);
         assert_eq!(name, "오늘 할 일 0 · 밀린 일 0");
         assert_eq!(body, "• 오늘 할 일이 없어요");
+    }
+
+    #[test]
+    fn note_is_first_short_line() {
+        assert_eq!(first_line("\n  \n- [ ] 자료 챙기기\n둘째 줄"), Some("자료 챙기기".into()));
+        assert_eq!(first_line("## 준비물"), Some("준비물".into()));
+        assert_eq!(first_line("  \n"), None);
+        assert_eq!(first_line(&"가".repeat(50)), Some(format!("{}…", "가".repeat(40))));
     }
 
     #[test]
