@@ -248,6 +248,14 @@ export async function loadDocs(search: NoteSearch): Promise<Doc[]> {
   });
 }
 
+// 여러 단어 중 일부만 노트에 있어도 보여 줌 (본문에만 있는 경우). 절반 이상 있어야 하고, 점수는 1~9로 위의 어떤 일치보다도 낮음
+export function partial(tokens: string[], hay: string, md: string): number {
+  const found = tokens.filter(t => hay.includes(t) || md.includes(t)).length;
+  if (found * 2 < tokens.length) return 0;
+  const got = tokens.reduce((n, t) => n + (hay.includes(t) ? 2 : md.includes(t) ? 1 : 0), 0);
+  return 1 + Math.round(8 * got / (2 * tokens.length));
+}
+
 // 점수: 이름 일치 > 별칭·태그 > 요약 > 본문. 상세 문서에 가산점
 export function score(d: Doc, query: string): number {
   const q = query.trim().toLowerCase();
@@ -255,20 +263,25 @@ export function score(d: Doc, query: string): number {
   const name = d.name.toLowerCase();
   const aliases = d.aliases.map(a => a.toLowerCase());
   const summary = d.summary.toLowerCase();
+  const file = (d.file.split("/").pop() ?? "").replace(/\.md$/, "").toLowerCase(); // 제목과 파일 이름이 다른 노트도 파일 이름으로 찾기
   let s = 0;
   if (name === q) s = 1000;
   else if (name.startsWith(q)) s = 500;
   else if (aliases.includes(q)) s = 400;
   else if (name.includes(q)) s = 350;
   else if (aliases.some(a => a.includes(q))) s = 300;
+  else if (file.includes(q)) s = 280;
   else if (summary.includes(q)) s = 150;
   else {
     const tokens = q.split(/\s+/);
-    const hay = [name, ...aliases, summary].join(" ");
+    const hay = [name, file, ...aliases, summary].join(" ");
     const md = d.body.toLowerCase();
+    const inHay = tokens.filter(t => hay.includes(t)).length;
     if (tokens.every(t => hay.includes(t))) s = 100;
+    else if (tokens.length > 1 && inHay * 2 >= tokens.length) s = 30 + Math.round(40 * inHay / tokens.length); // 이름·별칭·요약에 단어 절반 이상 (본문 일치보다 위)
     else if (md.includes(q)) s = 20;
     else if (tokens.every(t => md.includes(t))) s = 10;
+    else if (tokens.length > 1) s = partial(tokens, hay, md);
   }
   return s > 0 && !d.stub ? s + 5 : s;
 }
