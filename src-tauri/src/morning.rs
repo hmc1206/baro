@@ -179,17 +179,18 @@ async fn refresh(app: &AppHandle) -> Result<(), String> {
     let has_notion = c.notion_accounts.iter().any(|x| !x.token.trim().is_empty());
     if !has_notion && !timetree::configured(&c.timetree_accounts) { return Ok(()); }
     let mut events = vec![];
-    let mut failed = false;
+    let mut errs = vec![];
     if has_notion {
         match notion::events(&c.notion_accounts, &start, &end).await {
-            Ok((e, errs)) => { events = e; failed |= !errs.is_empty(); }
-            Err(_) => failed = true,
+            Ok((e, e1)) => { events = e; errs = e1; }
+            Err(e) => errs.push(e),
         }
     }
     let (tt, terrs) = timetree::events(&c.timetree_accounts, &crate::data_dir(app).join("timetree.json"), &start, &end).await;
     events.extend(tt);
     // 읽기에 실패했는데 일부만 보고 "할 일 없음"으로 덮어쓰지 않도록
-    if failed || (!terrs.is_empty() && events.is_empty()) { return Err("할 일을 다 읽지 못해 미리 알림을 건드리지 않았어요".into()); }
+    if !terrs.is_empty() && events.is_empty() { errs.extend(terrs); }
+    if !errs.is_empty() { return Err(format!("할 일을 다 읽지 못해 미리 알림을 건드리지 않았어요 ({})", errs.join(" / "))); }
     let mut picked: Vec<(Vec<Item>, Vec<Item>)> = days.iter().map(|d| pick(&events, &d.to_string())).collect();
     // 노션 할 일은 세부사항 첫 줄을 붙임 (못 읽으면 제목만)
     let notion_names: Vec<&str> = c.notion_accounts.iter().map(|a| a.name.as_str()).collect();
@@ -219,23 +220,34 @@ async fn refresh(app: &AppHandle) -> Result<(), String> {
 static LAST_DAY: AtomicI64 = AtomicI64::new(0);
 fn day_no(d: NaiveDate) -> i64 { i64::from(chrono::Datelike::num_days_from_ce(&d)) }
 
-// 앱을 켠 뒤 잠깐 있다가 한 번, 그 뒤로 30분마다. 할 일이 바뀌면(poke) 몇 초 뒤에 바로
+// 앱을 켠 뒤 잠깐 있다가 한 번, 그 뒤로 30분마다(실패하면 2분 뒤). 할 일이 바뀌면(poke) 몇 초 뒤에 바로
+// 잠자기에서 막 깨어난 직후(Power Nap 포함)는 네트워크가 아직 없어 노션 읽기가 실패하므로 30초 기다렸다가
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(25)).await;
-        let mut last = 0_i64;
+        let (mut last, mut gap) = (0_i64, 1800_i64);
+        let mut tick = Local::now().timestamp();
         loop {
             let now = Local::now().timestamp();
+            if just_woke(tick, now) { tick = now; tokio::time::sleep(Duration::from_secs(WAKE_WAIT)).await; continue; }
+            tick = now;
             let poked = DIRTY.load(Ordering::Relaxed) && now - POKED.load(Ordering::Relaxed) >= 8;
-            if last == 0 || poked || now - last >= 1800 {
+            if last == 0 || poked || now - last >= gap {
                 DIRTY.store(false, Ordering::Relaxed);
                 last = now;
-                if let Err(e) = refresh(&app).await { crate::log::write(&format!("아침 할 일 알림 실패: {e}")); }
+                gap = match refresh(&app).await {
+                    Ok(()) => 1800,
+                    Err(e) => { crate::log::write(&format!("아침 할 일 알림 실패: {e}")); 120 }
+                };
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
 }
+
+const WAKE_WAIT: u64 = 30;
+// 5초마다 도는데 1분 넘게 지나 있으면 그동안 잠들어 있었던 것
+fn just_woke(prev: i64, now: i64) -> bool { now - prev > 60 }
 
 #[cfg(test)]
 mod tests {
@@ -245,6 +257,13 @@ mod tests {
             account: String::new(), color: String::new(), db: String::new(), db_id: String::new() }
     }
     fn it(time: Option<&str>, title: &str) -> Item { Item { time: time.map(Into::into), title: title.into(), id: title.into(), account: String::new(), note: None } }
+
+    #[test]
+    fn notices_waking_from_sleep() {
+        assert!(!just_woke(100, 105));
+        assert!(!just_woke(100, 135)); // 깨어난 뒤 30초 기다린 다음 바퀴는 바로 실행
+        assert!(just_woke(100, 100 + 15 * 60));
+    }
 
     #[test]
     fn picks_day_and_late_like_the_board() {
