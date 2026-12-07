@@ -215,15 +215,15 @@ export function Desktop() {
     load();
   };
   // 할 일 화면에서 추가할 날짜·시각: 시작은 늘 오늘부터 (추가하고 나면 다시 오늘). 글에 "내일", "3시"처럼 적으면 글이 먼저
-  const [addDate, setAddDate] = useState(today);
+  const [addDate, setAddDate] = useState(day);
   const [addTime, setAddTime] = useState("");
   const [addEnd, setAddEnd] = useState(""); // 끝나는 날 (비우면 하루)
-  useEffect(() => { setAddDate(today); setAddEnd(""); }, [today]); // 자정이 지나면 새 오늘로
+  useEffect(() => { setAddDate(day); setAddEnd(""); }, [day]); // 캘린더에서 고른 날이 추가 시작 날짜 (자정에 오늘로 바뀌면 같이)
   const add = async (date = day, time = "", until = "") => {
     const t = text.trim();
     if (!t) return;
     setText(""); setMsg("노션에 저장 중…");
-    try { setMsg(await addTodo(t, date || day, time || null, until || null)); setAddDate(today); setAddTime(""); setAddEnd(""); } catch (e) { setText(t); setMsg(String(e).replace(/^Error: /, "")); }
+    try { setMsg(await addTodo(t, date || day, time || null, until || null)); setAddDate(day); setAddTime(""); setAddEnd(""); } catch (e) { setText(t); setMsg(String(e).replace(/^Error: /, "")); }
   };
 
   const d = fromYmd(day);
