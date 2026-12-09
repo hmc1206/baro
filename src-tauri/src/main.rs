@@ -13,6 +13,7 @@ mod expand;
 mod extensions;
 mod indexer;
 mod log;
+mod mcp;
 mod morning;
 mod news;
 mod notion;
@@ -173,6 +174,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 
 fn main() {
     log::init();
+    // `baro --mcp`: 창 없이 MCP 서버로 (Claude Code 등에서 노트·할 일 사용)
+    if std::env::args().any(|x| x == "--mcp") { mcp::run(); return; }
     // 단축키는 설정 파일의 hotkeys에서 읽음 (기본: Baro ⌥Space, 리눅스 명령어 노트 검색 ⌥L). Baro의 "단축키 설정"에서 변경
     tauri::Builder::default()
         // 안전장치: Baro 창이 앱 화면 밖(웹사이트)으로 이동하지 않게. http(s) 주소는 기본 브라우저로 열고 창은 그대로

@@ -1,0 +1,212 @@
+// MCP 서버 (stdio): `baro --mcp`로 실행하면 창 없이 Claude Code 같은 도구에 노트 검색·읽기, 노션 할 일 보기·추가를 열어 줌
+// 등록: claude mcp add baro -- /Applications/Baro.app/Contents/MacOS/baro --mcp
+// 표준 출력은 JSON-RPC 응답 전용 (로그는 log::write로 파일에만). 캐시 파일은 읽기만 하고 저장하지 않음 (앱과 동시에 써서 깨지지 않게)
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
+
+const PROTOCOL: &str = "2025-06-18";
+
+fn data_dir() -> PathBuf {
+    std::env::var("HOME").map(PathBuf::from).unwrap_or_default().join("Library/Application Support/dev.hmc.baro")
+}
+fn load() -> Result<crate::config::Config, String> { crate::config::load(&data_dir().join("config.json")) }
+
+pub fn run() {
+    crate::vault::init(&data_dir().join("note-cache.json"));
+    crate::embed::init(&data_dir().join("embed-cache.bin"));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio");
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() { continue; }
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            reply(&mut out, json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "JSON을 읽을 수 없어요" } }));
+            continue;
+        };
+        let Some(id) = msg.get("id").cloned() else { continue }; // 알림(notifications/*)은 답하지 않음
+        let res = match msg["method"].as_str().unwrap_or_default() {
+            "initialize" => Ok(json!({
+                "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "baro", "version": env!("CARGO_PKG_VERSION") },
+            })),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({ "tools": tools() })),
+            "tools/call" => {
+                let (name, args) = (msg["params"]["name"].as_str().unwrap_or_default(), &msg["params"]["arguments"]);
+                let r = rt.block_on(call(name, args));
+                Ok(match r {
+                    Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
+                    Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+                })
+            }
+            m => Err(json!({ "code": -32601, "message": format!("모르는 메서드: {m}") })),
+        };
+        reply(&mut out, match res {
+            Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
+            Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": e }),
+        });
+    }
+}
+
+fn reply(out: &mut impl Write, v: Value) {
+    let _ = writeln!(out, "{v}");
+    let _ = out.flush();
+}
+
+fn tools() -> Value {
+    json!([
+        { "name": "search_notes",
+          "description": "Search the user's Obsidian vault (MyBrain) with Baro's hybrid search (BM25 + Korean bigrams, plus bge-m3 semantic search when Ollama is running). Returns the top notes with vault-relative paths and short excerpts. Password notes are excluded.",
+          "inputSchema": { "type": "object", "properties": {
+              "query": { "type": "string", "description": "Search words or a question (Korean or English)" },
+              "limit": { "type": "integer", "description": "Number of notes (1-10, default 5)" } },
+            "required": ["query"] } },
+        { "name": "read_note",
+          "description": "Read one note from the vault in full. `path` is vault-relative, as returned by search_notes (e.g. 01_Projects/Baro/Baro.md). Password notes cannot be read.",
+          "inputSchema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
+        { "name": "list_todos",
+          "description": "List the user's Notion todos/events (all connected accounts merged) between two dates, inclusive. Each line: date/time, done state, title, account·database, id.",
+          "inputSchema": { "type": "object", "properties": {
+              "start": { "type": "string", "description": "YYYY-MM-DD (default today)" },
+              "end": { "type": "string", "description": "YYYY-MM-DD (default start)" } } } },
+        { "name": "add_todo",
+          "description": "Add a todo to the user's first Notion calendar database (same as Baro's add box).",
+          "inputSchema": { "type": "object", "properties": {
+              "title": { "type": "string" },
+              "date": { "type": "string", "description": "YYYY-MM-DD (default today)" },
+              "time": { "type": "string", "description": "HH:MM 24h, optional" },
+              "end_date": { "type": "string", "description": "YYYY-MM-DD for a multi-day todo, optional" } },
+            "required": ["title"] } },
+    ])
+}
+
+async fn call(name: &str, a: &Value) -> Result<String, String> {
+    let s = |k: &str| a[k].as_str().map(str::trim).filter(|v| !v.is_empty());
+    match name {
+        "search_notes" => search(s("query").ok_or("query가 비었어요")?, a["limit"].as_u64().unwrap_or(5).clamp(1, 10) as usize).await,
+        "read_note" => read(s("path").ok_or("path가 비었어요")?),
+        "list_todos" => {
+            let start = match s("start") { Some(d) => date(d)?, None => today() };
+            let end = match s("end") { Some(d) => date(d)?, None => start.clone() };
+            todos(&start, &end).await
+        }
+        "add_todo" => {
+            let day = match s("date") { Some(d) => date(d)?, None => today() };
+            let time = s("time").map(clock).transpose()?;
+            let until = s("end_date").map(date).transpose()?.filter(|e| *e > day);
+            add(s("title").ok_or("title이 비었어요")?, &day, time.as_deref(), until.as_deref()).await
+        }
+        _ => Err(format!("모르는 도구: {name}")),
+    }
+}
+
+fn today() -> String { chrono::Local::now().format("%Y-%m-%d").to_string() }
+fn date(d: &str) -> Result<String, String> {
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map(|x| x.to_string()).map_err(|_| format!("날짜는 YYYY-MM-DD로: {d}"))
+}
+fn clock(t: &str) -> Result<String, String> {
+    chrono::NaiveTime::parse_from_str(t, "%H:%M").map(|x| x.format("%H:%M").to_string()).map_err(|_| format!("시각은 HH:MM으로: {t}"))
+}
+
+// 비밀번호 모음 폴더 (검색·읽기 모두 제외)
+fn skip_dirs(c: &crate::config::Config) -> Vec<String> {
+    crate::rag::skip_list(&c.note_searches.iter().filter(|n| n.kind == "passwords").map(|n| n.dir.clone()).collect::<Vec<_>>())
+}
+fn vault_dir(c: &crate::config::Config) -> Result<PathBuf, String> {
+    let v = PathBuf::from(&c.vault_dir);
+    if v.is_dir() { Ok(v) } else { Err(format!("Vault를 읽을 수 없어요. 외장 디스크 연결을 확인하세요: {}", c.vault_dir)) }
+}
+fn rel(vault: &Path, file: &str) -> String {
+    let root: String = format!("{}/", vault.display()).nfc().collect();
+    file.nfc().collect::<String>().trim_start_matches(root.as_str()).to_string()
+}
+
+async fn search(q: &str, n: usize) -> Result<String, String> {
+    let c = load()?;
+    let vault = vault_dir(&c)?;
+    let skip = skip_dirs(&c);
+    let v = vault.clone();
+    let ix = tokio::task::spawn_blocking(move || crate::rag::index(&v, &skip)).await.map_err(|e| e.to_string())?;
+    // 뜻 검색: 앱에서 뜻 색인을 만들어 둔 경우에만 (Ollama가 꺼져 있으면 단어 검색만)
+    let mut qvec = None;
+    if crate::embed::exists() && crate::embed::count() > 0 {
+        qvec = crate::embed::embed(c.ollama_url.trim_end_matches('/'), &[q.to_string()]).await.ok().and_then(|mut v| v.pop());
+    }
+    let hits = crate::rag::rank(&ix, q, qvec.as_deref(), n);
+    if hits.is_empty() { return Ok("맞는 노트가 없어요".into()); }
+    let mode = if qvec.is_some() { "단어+뜻" } else { "단어" };
+    let body = hits.iter().enumerate()
+        .map(|(i, h)| format!("{}. {} — {}\n{}", i + 1, h.title, rel(&vault, &h.file), h.excerpt.trim()))
+        .collect::<Vec<_>>().join("\n\n---\n\n");
+    Ok(format!("[{mode} 검색 · {}개]\n\n{body}", hits.len()))
+}
+
+fn read(path: &str) -> Result<String, String> {
+    let c = load()?;
+    let vault = vault_dir(&c)?.canonicalize().map_err(|e| e.to_string())?;
+    let f = vault.join(path.trim_start_matches('/')).canonicalize().map_err(|_| format!("노트가 없어요: {path}"))?;
+    if !f.starts_with(&vault) { return Err("Vault 밖의 파일은 읽을 수 없어요".into()); }
+    if f.extension().and_then(|e| e.to_str()) != Some("md") { return Err(".md 노트만 읽을 수 있어요".into()); }
+    let r = rel(&vault, &f.to_string_lossy());
+    if skip_dirs(&c).iter().any(|d| { let d = rel(&vault, d); r == d || r.starts_with(&format!("{d}/")) }) {
+        return Err("비밀번호 모음 노트는 읽을 수 없어요".into());
+    }
+    let text = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
+    Ok(crate::rag::redact(&text))
+}
+
+fn accounts(c: &crate::config::Config) -> Result<&[crate::config::NotionAccount], String> {
+    if c.notion_accounts.iter().all(|x| x.token.trim().is_empty()) { return Err("Baro에 연결된 노션 계정이 없어요".into()); }
+    Ok(&c.notion_accounts)
+}
+
+async fn todos(start: &str, end: &str) -> Result<String, String> {
+    let c = load()?;
+    let (mut ev, errs) = crate::notion::events(accounts(&c)?, start, end).await?;
+    ev.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
+    let mut lines: Vec<String> = ev.iter().map(|e| {
+        let when = match &e.end { Some(x) => format!("{} ~ {}", short(&e.start), short(x)), None => short(&e.start) };
+        let done = match e.done { Some(true) => "[x] ", Some(false) => "[ ] ", None => "" };
+        format!("- {when} {done}{} ({} · {}) id={}", e.title, e.account, e.db, e.id)
+    }).collect();
+    if lines.is_empty() { lines.push(format!("{start} ~ {end}: 할 일이 없어요")); }
+    if !errs.is_empty() { lines.push(format!("\n일부 오류: {}", errs.join(" / "))); }
+    Ok(lines.join("\n"))
+}
+// "2026-11-28T15:00:00.000+09:00" → "2026-11-28 15:00"
+fn short(s: &str) -> String { if s.len() >= 16 && s.as_bytes()[10] == b'T' { format!("{} {}", &s[..10], &s[11..16]) } else { s.to_string() } }
+
+async fn add(title: &str, day: &str, time: Option<&str>, until: Option<&str>) -> Result<String, String> {
+    let c = load()?;
+    let accts = accounts(&c)?;
+    let (dbs, errs) = crate::notion::databases(accts).await;
+    let db = dbs.first().ok_or_else(|| format!("노션 일정 DB가 없어요 · 통합을 DB에 연결해 주세요 {}", errs.join(" / ")))?;
+    let at = |d: &str| match time { Some(t) => format!("{d}T{t}:00{}", chrono::Local::now().format("%:z")), None => d.to_string() };
+    let start = at(day);
+    let end = until.map(at);
+    crate::notion::create(accts, db, title, &start, end.as_deref()).await?;
+    Ok(format!("노션에 추가했어요: {title} ({}{}{} · {} · {})", day, time.map(|t| format!(" {t}")).unwrap_or_default(),
+        until.map(|u| format!(" ~ {u}")).unwrap_or_default(), db.account, db.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn short_and_parse() {
+        assert_eq!(short("2026-11-28T15:00:00.000+09:00"), "2026-11-28 15:00");
+        assert_eq!(short("2026-11-28"), "2026-11-28");
+        assert!(date("2026-13-01").is_err());
+        assert_eq!(clock("9:05").unwrap(), "09:05");
+    }
+    #[test]
+    fn lists_four_tools() {
+        let t = tools();
+        let names: Vec<&str> = t.as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
+        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo"]);
+    }
+}
