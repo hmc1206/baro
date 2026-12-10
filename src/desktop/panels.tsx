@@ -12,6 +12,7 @@ import { NoteGraph } from "../graph";
 import { ICONS } from "../icons";
 import { type Doc, type NoteSearch, loadDocs, rank } from "../notes";
 import type { Ai, Source } from "../app/types";
+import { nlmPack, nlmSaveClipboard, nlmGuideSave } from "../app/nlm";
 import { marked } from "marked";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -192,6 +193,19 @@ export function NotesPanel({ initial, graph: graph0, onMsg }: { initial: string;
   }, [sid]);
   const hits = q.trim() ? rank(docs, q.trim()) : docs;
   const open = (d: Doc) => invoke("open_url", { url: `obsidian://open?path=${encodeURIComponent(d.file)}` });
+  // NotebookLM 자료: ☐를 눌러 노트를 여러 개 고르고(검색 폴더를 바꿔도 유지), 아래 막대에서 묶음·결과 저장·AI 학습 자료. 주제는 검색어(비면 첫 노트 이름)
+  const [picked, setPicked] = useState<{ file: string; name: string }[]>([]);
+  const [nlmBusy, setNlmBusy] = useState("");
+  const isPicked = (d: Doc) => picked.some(p => p.file === d.file);
+  const togglePick = (d: Doc) => setPicked(ps => isPicked(d) ? ps.filter(p => p.file !== d.file) : [...ps, { file: d.file, name: d.name }]);
+  const nlm = async (label: string, run: (files: string[], topic: string) => Promise<string>, done: (path: string) => string) => {
+    if (nlmBusy) return;
+    setNlmBusy(label);
+    try { onMsg(done(await run(picked.map(p => p.file), q.trim()))); }
+    catch (e) { onMsg(String(e).replace(/^Error: /, "")); }
+    finally { setNlmBusy(""); }
+  };
+  const fileName = (p: string) => p.split("/").pop() ?? p;
   return <>
     <div className="dk-prow">
       <select className="dk-pin dk-sel" value={sid} onChange={e => setSid(e.target.value)}>{searches.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
@@ -204,11 +218,22 @@ export function NotesPanel({ initial, graph: graph0, onMsg }: { initial: string;
     </div> : <ul className="dk-plist">
       {hits.slice(0, 150).map(d => (
         <li key={d.file} className={cur?.file === d.file ? "on" : ""} onClick={() => cur?.file === d.file ? open(d) : setCur(d)} title="한 번 더 누르면 Obsidian에서 열기">
+          <button className={`dk-pick${isPicked(d) ? " on" : ""}`} title="NotebookLM 자료용으로 고르기" onClick={e => { e.stopPropagation(); togglePick(d); }}>{isPicked(d) ? "✓" : "＋"}</button>
           <span className="dk-ptext">{d.name}<small>{d.summary || d.category}</small></span>
         </li>
       ))}
       {!hits.length && <li className="dk-pnone">{loading ? "불러오는 중…" : "일치하는 노트가 없어요"}</li>}
     </ul>}
+    {picked.length > 0 && <div className="dk-nlm">
+      <span title={picked.map(p => p.name).join("\n")}>NotebookLM · 고른 노트 {picked.length}개{nlmBusy && ` · ${nlmBusy}…`}</span>
+      <button className="dk-btn" disabled={!!nlmBusy} title="고른 노트를 .md 하나로 합쳐 저장하고, 글을 복사한 뒤 NotebookLM을 열어요"
+        onClick={() => nlm("소스 묶음 만드는 중", nlmPack, p => `소스 묶음 저장 · ${fileName(p)} · NotebookLM에 파일을 올리거나 복사한 글을 붙여 넣으세요`)}>소스 묶음</button>
+      <button className="dk-btn" disabled={!!nlmBusy} title="NotebookLM에서 복사한 결과(클립보드)를 .md로 저장해요"
+        onClick={() => nlm("결과 저장 중", nlmSaveClipboard, p => `NotebookLM 결과 저장 · ${fileName(p)}`)}>결과 저장</button>
+      <button className="dk-btn" disabled={!!nlmBusy} title="Baro AI가 요약·핵심 개념·FAQ·퀴즈를 만들어 .md로 저장해요"
+        onClick={() => nlm("AI가 학습 자료 쓰는 중", (f, t) => nlmGuideSave(f, t, n => setNlmBusy(`AI가 학습 자료 쓰는 중 ${n}자`)), p => `AI 학습 자료 저장 · ${fileName(p)}`)}>AI 학습 자료</button>
+      <button className="dk-btn" disabled={!!nlmBusy} onClick={() => setPicked([])}>비우기</button>
+    </div>}
     {cur && <div className="dk-pdoc">
       <b>{cur.name}</b>
       <p>{cur.summary || cur.body.replace(/[#>*`\-[\]]/g, "").trim().slice(0, 220)}</p>

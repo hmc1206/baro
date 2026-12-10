@@ -20,6 +20,7 @@ import type { Pending } from "./app/useLauncherKeys";
 import { useLauncherKeys } from "./app/useLauncherKeys";
 import { useLauncherEvents } from "./app/useLauncherEvents";
 import { useAi } from "./app/useAi";
+import { useNlm } from "./app/useNlm";
 import { useClip } from "./app/useClip";
 import { useHotkeys } from "./app/useHotkeys";
 import { useNoteManage } from "./app/useNoteManage";
@@ -59,7 +60,8 @@ export default function App() {
     setAi(null);
     setView(msg.startsWith("PERM:") ? { kind: "perm", perm: msg.slice(5) } : { kind: "text", title: "실행하지 못했어요", text: msg, error: true });
   };
-  const { ai, setAi, ask, askNotes, keyAi } = useAi({ q, mode, setView, setMenu, setRev, input });
+  const { ai, setAi, ask, askNotes, askGuide, keyAi } = useAi({ q, mode, setView, setMenu, setRev, input });
+  const nlm = useNlm({ setView, askGuide });
   const failNote = (title: string) => (e: unknown) => { invoke("log_error", { msg: `${title}: ${e}` }).catch(() => {}); setAi(null); setView({ kind: "text", title, text: String(e), error: true }); };
 
   // 화면별 상태와 동작: 공부(커리큘럼)·빠른 메모·캘린더·클립보드·파일·스토어·노트 등 (각각 src/app/ 아래 훅)
@@ -110,7 +112,7 @@ export default function App() {
   const noteOf = (d: Doc) => noteItem(d, nctx);
   const items: Item[] =
     mode === "examples" && exDoc ? exampleItems(exDoc.doc)
-    : mode === "note" ? [...(notes.search?.kind === "write" && !conc ? [de.newWriteItem()] : []), ...nv.noteList.map(d => withEdit(noteOf(d), d, notes.search?.kind, de.openDocEdit)), ...(notes.search?.kind === "passwords" && !notes.loading && !notes.error ? [{
+    : mode === "note" ? [...(notes.search?.kind === "write" && !conc ? [de.newWriteItem()] : []), ...nv.noteList.map(d => nlm.decorate(withEdit(noteOf(d), d, notes.search?.kind, de.openDocEdit), d, notes.search?.kind, q.trim())), ...(notes.search?.kind === "passwords" && !notes.loading && !notes.error ? [{
         id: "pw-new", title: "새 항목 추가", subtitle: `${nextName(lastDoc(notes.docs))} · 비밀번호 입력`, kind: "cmd" as const, glyph: "plus",
         section: "추가", actions: [{ title: "추가", keep: true, run: async () => pws.openPw(null) }] }] : [])]
     : mode === "pwEdit" ? []
@@ -186,7 +188,9 @@ export default function App() {
 
   const labels = { mode, home, q, hint, items, view, ai, notes, noteListLen: nv.noteList.length, conc, store, hk, feature, exDoc, appRows: files.appRows, found: files.found,
     fileOpen: files.fileOpen, cal, redate, clips, memo, picking, shotName };
-  const placeholder = placeholderOf(labels), header = headerOf(labels), empty = emptyOf(labels);
+  const placeholder = placeholderOf(labels), empty = emptyOf(labels);
+  // NotebookLM 자료용으로 고른 노트가 있으면 노트 검색 머리글에 개수 표시
+  const header = mode === "note" && nlm.picked.length && notes.search?.kind !== "passwords" ? `NotebookLM 고른 노트 ${nlm.picked.length}개 · ⌘J 담기·빼기 · ⌘K 자료 만들기` : headerOf(labels);
   const footerKeys = footerKeysOf({ view, ai, hk, cur, graphOn, pick: nv.pick, mode, notes, reveal: nv.reveal, conc, graph: nv.graph, local: nv.local });
   const perm = view?.kind === "perm" ? PERMS[view.perm] ?? PERMS.accessibility : null;
 

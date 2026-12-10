@@ -14,6 +14,7 @@ mod extensions;
 mod indexer;
 mod log;
 mod mcp;
+mod nlm;
 mod morning;
 mod news;
 mod notion;
@@ -286,7 +287,7 @@ fn main() {
             todo_files::todo_files, todo_files::todo_file_add, todo_files::todo_file_remove,
             cmd_launch::files_wide, cmd_launch::files_recent, cmd_launch::file_preview, cmd_launch::file_stats, cmd_launch::open_url, cmd_launch::hide, cmd_launch::files,
             cmd_config::get_config, cmd_launch::open_config, cmd_launch::system_cmd, cmd_launch::paste, cmd_launch::window_layout, cmd_ai::ask_ai,
-            cmd_ai::ask_notes, cmd_ai::notes_embed_build, cmd_ai::save_ai, cmd_launch::permissions, cmd_launch::open_settings, cmd_config::ext_list,
+            cmd_ai::ask_notes, cmd_ai::notes_embed_build, cmd_ai::save_ai, cmd_ai::nlm_pack, cmd_ai::nlm_save, cmd_ai::nlm_guide, cmd_launch::permissions, cmd_launch::open_settings, cmd_config::ext_list,
             cmd_config::ext_run, cmd_config::store_list, cmd_config::store_install, cmd_config::store_uninstall, cmd_config::get_hotkeys, cmd_config::set_hotkey,
             cmd_config::suspend_hotkeys, cmd_notes::notes_load, cmd_notes::note_set_field, cmd_notes::note_toggle_task, cmd_notes::note_add_evidence,
             cmd_notes::note_edit_evidence, cmd_notes::note_stage_status, cmd_notes::note_task_state, cmd_notes::notes_named, cmd_notes::note_add_record,

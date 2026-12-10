@@ -46,6 +46,8 @@ pub struct Config {
     pub hotkeys: BTreeMap<String, String>,
     // AI 답변을 Obsidian 노트로 저장할 폴더 (AI 화면에서 ⌘S)
     pub ai_save_dir: String,
+    // NotebookLM 자료 저장 폴더 (비면 Vault/00_Inbox/NotebookLM, 상대 경로는 Vault 기준)
+    pub notebooklm_dir: String,
     // 전체 노트 그래프로 볼 Obsidian Vault 폴더
     pub vault_dir: String,
     // 클립보드 기록 (복사한 글 최근 200개, 비밀번호·키처럼 보이는 글은 제외)
@@ -92,6 +94,7 @@ impl Default for Config {
             }],
             hotkeys: [("note:linux", "Alt+L")].iter().map(|(a, k)| (a.to_string(), k.to_string())).collect(),
             ai_save_dir: "/Volumes/Disk/MyBrain/00_Inbox/AI".into(),
+            notebooklm_dir: String::new(),
             vault_dir: "/Volumes/Disk/MyBrain".into(),
             clipboard_history: true,
             snippet_expand: false,

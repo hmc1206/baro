@@ -124,3 +124,58 @@ pub fn save_ai(date: String, question: String, answer: String, app: AppHandle) -
     }
     Ok(saved)
 }
+
+// NotebookLM 자료 (nlm.rs): 고른 노트 → 소스 묶음 .md / NotebookLM 결과 저장 / Baro AI 학습 자료
+fn nlm_ctx(app: &AppHandle, files: &[String]) -> Result<(config::Config, PathBuf, Vec<nlm::Source>), String> {
+    let c = config::load(&config_file(app))?;
+    let vault = PathBuf::from(&c.vault_dir);
+    let skip = rag::skip_list(&c.note_searches.iter().filter(|n| n.kind == "passwords").map(|n| n.dir.clone()).collect::<Vec<_>>());
+    let sources = nlm::read_sources(&vault, files, &skip)?;
+    Ok((c, vault, sources))
+}
+fn nlm_topic(topic: &str, sources: &[nlm::Source]) -> String {
+    let t = topic.trim();
+    if !t.is_empty() { return t.chars().take(80).collect(); }
+    match sources { [one] => one.name.clone(), [first, rest @ ..] => format!("{} 외 {}개", first.name, rest.len()), [] => "노트묶음".into() }
+}
+fn today() -> String { chrono::Local::now().format("%Y-%m-%d").to_string() }
+
+#[derive(serde::Serialize)]
+pub struct Packed { path: String, text: String }
+
+// ① 소스 묶음 .md 저장. 글은 클립보드용으로 같이 돌려줌
+#[tauri::command]
+pub fn nlm_pack(files: Vec<String>, topic: String, app: AppHandle) -> Result<Packed, String> {
+    let (c, vault, sources) = nlm_ctx(&app, &files)?;
+    let (topic, date) = (nlm_topic(&topic, &sources), today());
+    let text = nlm::pack(&topic, &date, &sources);
+    let path = nlm::write_unique(&nlm::out_dir(&vault, &c.notebooklm_dir), &nlm::base_name(&date, &topic, "NotebookLM소스"), &text)?;
+    Ok(Packed { path: path.to_string_lossy().into_owned(), text })
+}
+
+// ②·③ 결과 저장: NotebookLM에서 복사해 온 글(label "NotebookLM자료") 또는 AI 학습 자료(label "AI정리")
+#[tauri::command]
+pub fn nlm_save(files: Vec<String>, topic: String, text: String, label: String, app: AppHandle) -> Result<String, String> {
+    if text.trim().is_empty() { return Err("저장할 글이 비었어요 · NotebookLM 결과를 복사한 뒤 다시 해 주세요".into()); }
+    let (c, vault, sources) = nlm_ctx(&app, &files)?;
+    let (topic, date) = (nlm_topic(&topic, &sources), today());
+    let kind = if label == "AI정리" { "AI정리" } else { "NotebookLM자료" };
+    let title = if kind == "AI정리" { "AI 학습 자료" } else { "NotebookLM 자료" };
+    let path = nlm::write_unique(&nlm::out_dir(&vault, &c.notebooklm_dir), &nlm::base_name(&date, &topic, kind), &nlm::result(&topic, &date, title, &text, &sources))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+// ③ Baro AI(설정의 Ollama/Claude)로 학습 자료 만들기: 답변은 AI 답변 화면에 흘러나옴 (ai-chunk)
+#[tauri::command]
+pub async fn nlm_guide(id: u32, files: Vec<String>, topic: String, app: AppHandle) -> Result<Vec<rag::Source>, String> {
+    let (c, vault, sources) = nlm_ctx(&app, &files)?;
+    if c.ai_provider == "claude" && c.anthropic_api_key.trim().is_empty() {
+        return Err("설정 파일에 anthropic_api_key를 넣거나 ai_provider를 \"ollama\"로 바꿔 주세요.".into());
+    }
+    // 로컬 모델은 문맥이 8K 토큰이라 노트 본문을 짧게, Claude는 넉넉하게
+    let budget = if c.ai_provider == "claude" { 60_000 } else { 9_000 };
+    let prompt = nlm::guide_prompt(&nlm_topic(&topic, &sources), &sources, budget);
+    let out = sources.iter().map(|s| rag::Source { title: s.name.clone(), file: vault.join(&s.rel).to_string_lossy().into_owned() }).collect();
+    tauri::async_runtime::spawn(ai::ask(app, c, id, prompt, None));
+    Ok(out)
+}

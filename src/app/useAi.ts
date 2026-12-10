@@ -31,9 +31,27 @@ export function useAi({ q, mode, setView, setMenu, setRev, input }: {
       .then(sources => setAi(a => a && a.id === id ? { ...a, sources } : a))
       .catch(e => setAi(a => a && a.id === id ? { ...a, busy: false, error: String(e) } : a));
   };
+  // NotebookLM 자료용으로 고른 노트들로 학습 자료 만들기 (useNlm). ⌘S는 NotebookLM 폴더에 저장
+  const askGuide = (files: string[], topic: string) => {
+    const id = ++aiSeq.current;
+    setView(null);
+    setAi({ id, q: `학습 자료: ${topic || "고른 노트"}`, text: "", busy: true, error: null, notes: true, sources: [], nlm: { files, topic } });
+    setMenu(false);
+    invoke<Source[]>("nlm_guide", { id, files, topic })
+      .then(sources => setAi(a => a && a.id === id ? { ...a, sources } : a))
+      .catch(e => setAi(a => a && a.id === id ? { ...a, busy: false, error: String(e) } : a));
+  };
   // AI 답변을 Obsidian 노트로 저장 (⌘S). 날짜는 내 Mac의 오늘 날짜
   const saveAi = async () => {
     if (!ai || ai.busy || !ai.text.trim() || ai.saved) return;
+    if (ai.nlm) {
+      const id = ai.id;
+      try {
+        const saved = await invoke<string>("nlm_save", { files: ai.nlm.files, topic: ai.nlm.topic, text: ai.text, label: "AI정리" });
+        setAi(a => a && a.id === id ? { ...a, saved, saveError: undefined } : a);
+      } catch (e) { setAi(a => a && a.id === id ? { ...a, saveError: String(e) } : a); }
+      return;
+    }
     const d = new Date();
     const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const id = ai.id;
@@ -68,5 +86,5 @@ export function useAi({ q, mode, setView, setMenu, setRev, input }: {
     return true;
   };
 
-  return { ai, setAi, ask, askNotes, keyAi };
+  return { ai, setAi, ask, askNotes, askGuide, keyAi };
 }
