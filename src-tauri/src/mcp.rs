@@ -116,9 +116,15 @@ fn clock(t: &str) -> Result<String, String> {
 fn skip_dirs(c: &crate::config::Config) -> Vec<String> {
     crate::rag::skip_list(&c.note_searches.iter().filter(|n| n.kind == "passwords").map(|n| n.dir.clone()).collect::<Vec<_>>())
 }
-fn vault_dir(c: &crate::config::Config) -> Result<PathBuf, String> {
+// (Vault 경로, 디스크에서 읽을 수 있는지). 디스크가 빠져 있어도 저장된 노트 캐시가 있으면 그걸로 답함
+fn vault_dir(c: &crate::config::Config) -> Result<(PathBuf, bool), String> {
     let v = PathBuf::from(&c.vault_dir);
-    if v.is_dir() { Ok(v) } else { Err(format!("Vault를 읽을 수 없어요. 외장 디스크 연결을 확인하세요: {}", c.vault_dir)) }
+    if v.is_dir() { return Ok((v, true)); }
+    if !c.vault_dir.is_empty() && !crate::vault::cached(&v).is_empty() { return Ok((v, false)); }
+    Err(format!("Vault를 읽을 수 없어요. 외장 디스크 연결을 확인하세요: {}", c.vault_dir))
+}
+fn hidden(c: &crate::config::Config, vault: &Path, r: &str) -> bool {
+    skip_dirs(c).iter().any(|d| { let d = rel(vault, d); r == d || r.starts_with(&format!("{d}/")) })
 }
 fn rel(vault: &Path, file: &str) -> String {
     let root: String = format!("{}/", vault.display()).nfc().collect();
@@ -127,7 +133,7 @@ fn rel(vault: &Path, file: &str) -> String {
 
 async fn search(q: &str, n: usize) -> Result<String, String> {
     let c = load()?;
-    let vault = vault_dir(&c)?;
+    let (vault, online) = vault_dir(&c)?;
     let skip = skip_dirs(&c);
     let v = vault.clone();
     let ix = tokio::task::spawn_blocking(move || crate::rag::index(&v, &skip)).await.map_err(|e| e.to_string())?;
@@ -138,7 +144,8 @@ async fn search(q: &str, n: usize) -> Result<String, String> {
     }
     let hits = crate::rag::rank(&ix, q, qvec.as_deref(), n);
     if hits.is_empty() { return Ok("맞는 노트가 없어요".into()); }
-    let mode = if qvec.is_some() { "단어+뜻" } else { "단어" };
+    let mode = format!("{}{}", if qvec.is_some() { "단어+뜻" } else { "단어" },
+        if online { "" } else { " · 외장 디스크 분리됨: 저장된 사본에서 찾음 (비밀번호 든 노트·최근 변경 빠질 수 있음)" });
     let body = hits.iter().enumerate()
         .map(|(i, h)| format!("{}. {} — {}\n{}", i + 1, h.title, rel(&vault, &h.file), h.excerpt.trim()))
         .collect::<Vec<_>>().join("\n\n---\n\n");
@@ -147,16 +154,27 @@ async fn search(q: &str, n: usize) -> Result<String, String> {
 
 fn read(path: &str) -> Result<String, String> {
     let c = load()?;
-    let vault = vault_dir(&c)?.canonicalize().map_err(|e| e.to_string())?;
+    let (vault, online) = vault_dir(&c)?;
+    if !online { return read_cached(&c, &vault, path); }
+    let vault = vault.canonicalize().map_err(|e| e.to_string())?;
     let f = vault.join(path.trim_start_matches('/')).canonicalize().map_err(|_| format!("노트가 없어요: {path}"))?;
     if !f.starts_with(&vault) { return Err("Vault 밖의 파일은 읽을 수 없어요".into()); }
     if f.extension().and_then(|e| e.to_str()) != Some("md") { return Err(".md 노트만 읽을 수 있어요".into()); }
-    let r = rel(&vault, &f.to_string_lossy());
-    if skip_dirs(&c).iter().any(|d| { let d = rel(&vault, d); r == d || r.starts_with(&format!("{d}/")) }) {
-        return Err("비밀번호 모음 노트는 읽을 수 없어요".into());
-    }
+    if hidden(&c, &vault, &rel(&vault, &f.to_string_lossy())) { return Err("비밀번호 모음 노트는 읽을 수 없어요".into()); }
     let text = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
     Ok(crate::rag::redact(&text))
+}
+
+// 디스크가 빠졌을 때: 저장된 노트 캐시에서 같은 경로의 노트를 찾음
+fn read_cached(c: &crate::config::Config, vault: &Path, path: &str) -> Result<String, String> {
+    let p = Path::new(path.trim_start_matches('/'));
+    if p.components().any(|x| !matches!(x, std::path::Component::Normal(_))) { return Err("Vault 밖의 파일은 읽을 수 없어요".into()); }
+    if p.extension().and_then(|e| e.to_str()) != Some("md") { return Err(".md 노트만 읽을 수 있어요".into()); }
+    let r: String = p.to_string_lossy().nfc().collect();
+    if hidden(c, vault, &r) { return Err("비밀번호 모음 노트는 읽을 수 없어요".into()); }
+    let e = crate::vault::cached(vault).into_iter().find(|e| rel(vault, &e.path) == r)
+        .ok_or_else(|| format!("외장 디스크가 분리돼 있고 저장된 사본에도 없어요: {path}"))?;
+    Ok(format!("(외장 디스크 분리됨: 저장된 사본)\n\n{}", crate::rag::redact(&e.text)))
 }
 
 fn accounts(c: &crate::config::Config) -> Result<&[crate::config::NotionAccount], String> {

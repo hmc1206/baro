@@ -79,9 +79,18 @@ pub fn save() {
     if crate::log::warn("노트 색인 저장", std::fs::rename(&tmp, f)).is_some() { *dirty = false; }
 }
 
+// 캐시에 있는 이 폴더 아래 노트 (디스크를 읽지 않음). 비밀번호 노트는 저장된 캐시에 없으므로 빠질 수 있음
+pub fn cached(dir: &Path) -> Vec<Arc<Entry>> {
+    let prefix: String = dir.to_string_lossy().nfc().collect();
+    CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+        .map(|m| m.values().filter(|e| Path::new(&e.path).starts_with(&prefix)).cloned().collect()).unwrap_or_default()
+}
+
 // 폴더 아래 .md 전부 (하위 폴더 포함). 숨김 폴더(.obsidian·.trash)와 macOS의 ._ 파일은 건너뜀
+// 폴더가 없으면 (외장 디스크 분리) 캐시를 지우지 않고 캐시의 사본을 돌려줌
 pub fn scan(dir: &Path) -> Vec<Arc<Entry>> {
-    let files: Vec<(PathBuf, std::fs::Metadata)> = WalkDir::new(dir).max_depth(8).into_iter()
+    if !dir.is_dir() { return cached(dir); }
+    let files: Vec<(PathBuf, std::fs::Metadata)> = WalkDir::new(dir).max_depth(16).into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(Result::ok)
         .filter(|e| {
@@ -91,6 +100,8 @@ pub fn scan(dir: &Path) -> Vec<Arc<Entry>> {
         .take(MAX_FILES)
         .filter_map(|e| Some((e.path().to_path_buf(), e.metadata().ok()?)))
         .collect();
+    // 훑는 도중 디스크가 빠졌으면 일부만 읽힌 결과로 캐시를 지우지 않음
+    if !dir.is_dir() { return cached(dir); }
     let mut guard = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = guard.get_or_insert_with(HashMap::new);
     let mut out = Vec::with_capacity(files.len());
@@ -141,6 +152,24 @@ mod tests {
         let third = scan(&d);
         assert_eq!(third.len(), 1);
         assert_eq!(&*third[0].text, "에이 수정됨");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_dir_keeps_cache_and_returns_copy() {
+        let d = std::env::temp_dir().join(format!("baro-vault-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a/b/c/d/e/f/g/h/i")).unwrap();
+        std::fs::write(d.join("top.md"), "위").unwrap();
+        std::fs::write(d.join("a/b/c/d/e/f/g/h/i/deep.md"), "깊은 노트").unwrap(); // 10단계
+        assert_eq!(scan(&d).len(), 2);
+        // 디스크 분리 흉내: 폴더를 다른 이름으로 옮김 → 캐시 사본이 그대로 나옴
+        let moved = d.with_extension("moved");
+        let _ = std::fs::remove_dir_all(&moved);
+        std::fs::rename(&d, &moved).unwrap();
+        assert_eq!(scan(&d).len(), 2);
+        std::fs::rename(&moved, &d).unwrap();
+        assert_eq!(scan(&d).len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 
