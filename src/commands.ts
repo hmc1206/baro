@@ -102,6 +102,7 @@ const COMMANDS: Cmd[] = [
   { id: "s-trash", title: "휴지통 비우기", keys: "empty trash 휴지통", glyph: "trash", confirm: "휴지통의 파일이 영구 삭제돼요. Enter를 한 번 더 누르면 비워요.", run: sys("trash") },
   { id: "s-dark", title: "다크 모드 전환", keys: "dark mode appearance 다크 모드", glyph: "contrast", run: sys("dark") },
   { id: "s-mute", title: "소리 끄기·켜기", keys: "mute volume 음소거 소리", glyph: "mute", run: sys("mute") },
+  { id: "b-vocab", title: "영어 단어 복습", keys: "vocab english word review 영어 단어 복습 단어장 테스트 대본 가사 노래", glyph: "vocab", run: async () => { await invoke("hide"); await invoke("open_vocab"); } },
   { id: "b-notes", title: "노트 검색 관리", keys: "note search obsidian 옵시디언 노트 검색 만들기 추가 관리", glyph: "folder", run: async ui => ui.openNoteManager() },
   { id: "b-pin", title: "창 고정·해제", keys: "pin float always on top 고정 항상 위", glyph: "pin", run: async ui => ui.togglePin() },
   { id: "b-window", title: "창 · 시스템 명령", keys: "window system 창 관리 배치 절반 최대화 시스템 잠자기 잠금 다크", glyph: "max", run: async ui => ui.openFeature("window") },

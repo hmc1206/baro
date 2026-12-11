@@ -27,6 +27,7 @@ mod search;
 mod shot;
 mod system;
 mod vault;
+mod vocab;
 mod wiki;
 mod window;
 
@@ -77,6 +78,15 @@ fn close(app: &AppHandle) {
     }
     #[cfg(target_os = "macos")]
     let _ = app.hide();
+}
+
+// 영어 단어 복습 창 (Vault의 vocab_app.py 화면)
+#[tauri::command]
+async fn open_vocab(app: AppHandle) -> Result<(), String> {
+    let c = config::load(&config_file(&app))?;
+    let v = PathBuf::from(&c.vault_dir);
+    if !v.is_dir() { return Err(format!("Vault를 읽을 수 없어요. 외장 디스크 연결을 확인하세요: {}", c.vault_dir)); }
+    vocab::open(&v)
 }
 
 // 단축키 기능 중 바탕화면 패널로 여는 것 (달력은 런처 화면. 노트 검색은 일반 노트·명령어·스니펫만. 커리큘럼·비밀번호·글쓰기는 런처 화면 그대로)
@@ -199,6 +209,12 @@ fn main() {
                     if let Some(l) = c.quicklinks.iter().find(|l| l.keyword == kw) { let _ = open::that_detached(&l.url); }
                     return;
                 }
+                // 단어 복습은 Baro 창이 아니라 별도 창
+                if action.as_deref() == Some("vocab") {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move { if let Err(e) = open_vocab(app).await { log::write(&format!("단어 복습 창 실패: {e}")); } });
+                    return;
+                }
                 if let Some(p) = action.as_deref().and_then(|a| panel_for(app, a)) {
                     if let Err(e) = { remember_front(app); desktop::open_panel(app, &data_dir(app), &p) } { log::write(&format!("바탕화면 패널 실패: {e}")); }
                     return;
@@ -283,7 +299,7 @@ fn main() {
             let app = w.app_handle();
             if *app.state::<AppState>().suspended.lock().unwrap_or_else(std::sync::PoisonError::into_inner) { register_hotkeys(app); }
         })
-        .invoke_handler(tauri::generate_handler![cmd_window::log_error, cmd_launch::search, cmd_launch::apps, cmd_launch::icon, cmd_launch::launch, cmd_launch::open_path, cmd_launch::reveal,
+        .invoke_handler(tauri::generate_handler![open_vocab, cmd_window::log_error, cmd_launch::search, cmd_launch::apps, cmd_launch::icon, cmd_launch::launch, cmd_launch::open_path, cmd_launch::reveal,
             todo_files::todo_files, todo_files::todo_file_add, todo_files::todo_file_remove,
             cmd_launch::files_wide, cmd_launch::files_recent, cmd_launch::file_preview, cmd_launch::file_stats, cmd_launch::open_url, cmd_launch::hide, cmd_launch::files,
             cmd_config::get_config, cmd_launch::open_config, cmd_launch::system_cmd, cmd_launch::paste, cmd_launch::window_layout, cmd_ai::ask_ai,
