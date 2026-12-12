@@ -1,4 +1,5 @@
-// MCP 서버 (stdio): `baro --mcp`로 실행하면 창 없이 Claude Code 같은 도구에 노트 검색·읽기, 노션 할 일 보기·추가를 열어 줌
+// MCP 서버 (stdio): `baro --mcp`로 실행하면 창 없이 Claude Code·헤이 맥 같은 도구에 노트 검색·읽기, 노션 할 일 보기·추가,
+// 빠른 메모·아침 브리핑·알바 가계부·뉴스·다음 공부(mcp_extra.rs)를 열어 줌
 // 등록: claude mcp add baro -- /Applications/Baro.app/Contents/MacOS/baro --mcp
 // 표준 출력은 JSON-RPC 응답 전용 (로그는 log::write로 파일에만). 캐시 파일은 읽기만 하고 저장하지 않음 (앱과 동시에 써서 깨지지 않게)
 use serde_json::{json, Value};
@@ -11,7 +12,17 @@ const PROTOCOL: &str = "2025-06-18";
 fn data_dir() -> PathBuf {
     std::env::var("HOME").map(PathBuf::from).unwrap_or_default().join("Library/Application Support/dev.hmc.baro")
 }
-fn load() -> Result<crate::config::Config, String> { crate::config::load(&data_dir().join("config.json")) }
+// 키체인에서 비밀을 읽는 데 수십 초 걸릴 때가 있어서 10분 동안 기억해 둠 (헤이 맥은 서버를 계속 띄워 두고 씀)
+static CFG: std::sync::Mutex<Option<(std::time::Instant, crate::config::Config)>> = std::sync::Mutex::new(None);
+fn load() -> Result<crate::config::Config, String> {
+    let mut g = CFG.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, c)) = g.as_ref() { if t.elapsed().as_secs() < 600 { return Ok(c.clone()); } }
+    let c = crate::config::load(&data_dir().join("config.json"))?;
+    *g = Some((std::time::Instant::now(), c.clone()));
+    Ok(c)
+}
+// 비밀이 필요 없는 도구(메모·다음 공부)는 키체인을 건드리지 않음
+fn load_plain() -> Result<crate::config::Config, String> { crate::config::load_plain(&data_dir().join("config.json")) }
 
 pub fn run() {
     crate::vault::init(&data_dir().join("note-cache.json"));
@@ -81,6 +92,21 @@ fn tools() -> Value {
               "time": { "type": "string", "description": "HH:MM 24h, optional" },
               "end_date": { "type": "string", "description": "YYYY-MM-DD for a multi-day todo, optional" } },
             "required": ["title"] } },
+        { "name": "quick_memo",
+          "description": "Append one line to today's Daily note in the vault (03_Daily/YYYY-MM-DD.md, '- HH:MM text'), same as Baro's quick memo.",
+          "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] } },
+        { "name": "morning_brief",
+          "description": "Today's brief: unfinished todos for today (with times) and overdue todos from the last 14 days, from Notion.",
+          "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "ledger_month",
+          "description": "Part-time job ledger: pay (KRW) and hours for a month and the month before (only data on this Mac).",
+          "inputSchema": { "type": "object", "properties": { "month": { "type": "string", "description": "YYYY-MM (default this month)" } } } },
+        { "name": "ai_news",
+          "description": "Latest Korean Google News headlines for a topic (e.g. 'AI 뉴스', 'OpenAI'). Empty query = top news.",
+          "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } } } },
+        { "name": "next_study",
+          "description": "What to study next in each curriculum field (frontend, backend, CS, security, AI), using Baro's 'next up' rule and progress.",
+          "inputSchema": { "type": "object", "properties": {} } },
     ])
 }
 
@@ -99,6 +125,15 @@ async fn call(name: &str, a: &Value) -> Result<String, String> {
             let time = s("time").map(clock).transpose()?;
             let until = s("end_date").map(date).transpose()?.filter(|e| *e > day);
             add(s("title").ok_or("title이 비었어요")?, &day, time.as_deref(), until.as_deref()).await
+        }
+        "quick_memo" => crate::mcp_extra::quick_memo(&load_plain()?.vault_dir, s("text").ok_or("text가 비었어요")?),
+        "morning_brief" => { let c = load()?; crate::mcp_extra::morning_brief(accounts(&c)?).await }
+        "ledger_month" => crate::mcp_extra::ledger_month(&data_dir(), s("month")),
+        "ai_news" => crate::mcp_extra::news(s("query").unwrap_or("")).await,
+        "next_study" => {
+            let c = load_plain()?;
+            let dir = c.note_searches.iter().find(|n| n.kind == "curriculum").map(|n| n.dir.clone()).ok_or("Baro에 커리큘럼 검색이 없어요")?;
+            crate::mcp_extra::next_study(&dir)
         }
         _ => Err(format!("모르는 도구: {name}")),
     }
@@ -222,9 +257,9 @@ mod tests {
         assert_eq!(clock("9:05").unwrap(), "09:05");
     }
     #[test]
-    fn lists_four_tools() {
+    fn lists_tools() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
-        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo"]);
+        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "next_study"]);
     }
 }

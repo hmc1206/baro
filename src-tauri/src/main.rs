@@ -14,6 +14,7 @@ mod extensions;
 mod indexer;
 mod log;
 mod mcp;
+mod mcp_extra;
 mod nlm;
 mod morning;
 mod news;

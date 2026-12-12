@@ -142,3 +142,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// 그 달(YYYY-MM, 시작 날짜 기준) 합계: (번 돈, 일한 시간, 일정 수, 시급 없는 수, 시간 없는 수). 화면 ledger.ts의 monthSum과 같은 규칙 (MCP 헤이 맥용)
+pub fn month_sum(dir: &Path, ym: &str) -> (u64, f64, usize, usize, usize) {
+    let (mut pay, mut hours, mut count, mut no_wage, mut no_time) = (0u64, 0f64, 0usize, 0usize, 0usize);
+    for e in load(dir).values() {
+        if e.start.get(..7) != Some(ym) { continue; }
+        count += 1;
+        let h = match (&e.end, e.start.len() > 10) {
+            (Some(end), true) if end.len() > 10 => match (chrono::DateTime::parse_from_rfc3339(&e.start), chrono::DateTime::parse_from_rfc3339(end)) {
+                (Ok(a), Ok(b)) => Some((b - a).num_seconds() as f64 / 3600.0).filter(|h| *h > 0.0),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(h) = h else { no_time += 1; continue };
+        hours += h;
+        match e.wage { Some(w) => pay += (h * w as f64).round() as u64, None => no_wage += 1 }
+    }
+    (pay, hours, count, no_wage, no_time)
+}
