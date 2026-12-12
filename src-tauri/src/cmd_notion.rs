@@ -54,10 +54,10 @@ pub async fn notion_dbs(app: AppHandle) -> Result<Vec<notion::Db>, String> {
 }
 
 #[tauri::command]
-pub async fn notion_create(db_id: String, title: String, start: String, end: Option<String>, app: AppHandle) -> Result<(), String> {
+pub async fn notion_create(db_id: String, title: String, start: String, end: Option<String>, app: AppHandle) -> Result<String, String> {
     let accts = notion_accounts(&app)?;
     let db = notion::find_db(&accts, &db_id).await?;
-    let r = notion::create(&accts, &db, &title, &start, end.as_deref()).await;
+    let r = notion::create_page(&accts, &db, &title, &start, end.as_deref()).await; // 새 페이지 id (가계부에 바로 넣을 때 씀)
     if r.is_ok() { morning::poke(); }
     r
 }

@@ -6,14 +6,18 @@ import { TodoCopy } from "./TodoCopy";
 import { TodoDetail } from "./TodoDetail";
 import { AttChips, AttSearch, useTodoFiles } from "./TodoFiles";
 import { type CalDb, type CalEvent, appUrl, isTimetree, timeOf } from "../app/calendar";
+import type { Ledger } from "../app/ledger";
+import { LedgerBox } from "./Ledger";
 
 const md = (s: string) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
 const openNotion = (e: CalEvent) => invoke("open_url", { url: appUrl(e) });
 
-export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, late: lateAll, upcoming, loading, dbOf, toggleDone, error, setDay, addInput, calendar, onMsg }: {
+export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, late: lateAll, upcoming, loading, dbOf, toggleDone, error, setDay, addInput, calendar, onMsg, ledger, ledgerMark, ledgerWage, ledgerRemove, ledgerWageTitle, ledgerMissing, ledgerAddMissing, monthOf }: {
   list: CalEvent[]; pos: number; setAt: (n: number) => void; cur: CalEvent | undefined; today: string; rel: string; dayName: string; left: number;
   late: CalEvent[]; upcoming: CalEvent[]; loading: boolean; dbOf: (e: CalEvent) => CalDb | undefined; toggleDone: (e: CalEvent) => void; error: string | null;
   setDay: (d: string) => void; addInput: ReactNode; calendar: ReactNode; onMsg: (m: string) => void;
+  ledger: Ledger; ledgerMark: (e: CalEvent, on: boolean) => void; ledgerWage: (id: string, wage: number | null) => void; ledgerRemove: (id: string) => void; monthOf: string;
+  ledgerWageTitle: (title: string, wage: number | null) => void; ledgerMissing: number; ledgerAddMissing: () => void;
 }) {
   const done = list.length - left;
   const files = useTodoFiles(cur && !list.includes(cur) ? [...list, cur] : list);
@@ -115,17 +119,20 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
         {addInput}
       </section>
 
-      {/* 시간 정해진 일정: 세로 타임라인, 지난 시각은 흐리게 */}
+      {/* 시간 정해진 일정: 세로 타임라인, 지난 시각은 흐리게. ₩을 누르면 알바 가계부에 넣기·빼기, 아래는 이 달 가계부 */}
       <section className="dk-time dk-glass">
-        <div className="dk-box-k"><b>시간 정해진 일정</b><em>{timed.length}</em></div>
+        <div className="dk-box-k"><b>시간 정해진 일정 · 알바 가계부</b><em>{timed.length}</em></div>
         <ol className="dk-tl">
           {timed.map(e => (
             <li key={e.id} className={rel === "오늘" && e.start.slice(11, 16) < nowHm ? "past" : ""} onClick={() => setAt(list.indexOf(e))}>
               <time>{e.start.slice(11, 16)}</time><span>{e.title}</span>
+              <button className={`dk-paybtn${ledger[e.id] ? " on" : ""}`} title={ledger[e.id] ? "알바 가계부에서 빼기" : "알바 가계부에 넣기 (시작·끝 시각으로 일한 시간 계산)"}
+                onClick={ev => { ev.stopPropagation(); ledgerMark(e, !ledger[e.id]); }}>₩</button>
             </li>
           ))}
           {!timed.length && <li className="dk-blank">시간이 정해진 일이 없어요</li>}
         </ol>
+        <LedgerBox ledger={ledger} ym={monthOf} onWage={ledgerWage} onRemove={ledgerRemove} onWageTitle={ledgerWageTitle} missing={ledgerMissing} onAddMissing={ledgerAddMissing} />
       </section>
 
       {/* 밀린 일 + 다가오는 일: 날짜를 누르면 그날로 */}

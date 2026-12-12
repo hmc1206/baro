@@ -191,14 +191,20 @@ function notionDbs() {
 }
 // 할 일 하나를 기본 DB에 저장. day: 바탕화면에서 고른 날 (글에 날짜가 없을 때 그 날로)
 // day·time·until: 글에 날짜·시각·기간이 없을 때 쓸 시작 날짜·시각·끝나는 날 (바탕화면에서 고른 날, 할 일 화면의 칸)
-export async function addTodo(text: string, day?: string, time?: string | null, until?: string | null): Promise<string> {
+const nextDay = (d: string) => { const x = new Date(`${d}T00:00:00`); x.setDate(x.getDate() + 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+// endTime: 같은 날 끝 시각 (알바처럼 일한 시간을 셀 때, 시작보다 이르면 다음 날로). onCreated: 새 노션 페이지 id와 시작·끝 (가계부에 넣을 때)
+export async function addTodo(text: string, day?: string, time?: string | null, until?: string | null,
+  endTime?: string | null, onCreated?: (id: string, title: string, start: string, end: string | null) => void): Promise<string> {
   const p = day ? todoOn(text, day, new Date()) : parseTodo(text, new Date());
   const q = time && !p.time ? { ...p, time } : p;
-  const t = until && !q.end && until > q.date ? { ...q, end: { date: until, time: null } } : q;
+  const r = until && !q.end && until > q.date ? { ...q, end: { date: until, time: null } } : q;
+  const t = endTime && r.time && !r.end ? { ...r, end: { date: endTime > r.time ? r.date : nextDay(r.date), time: endTime } } : r;
   if (!t.title) throw new Error("할 일 제목을 입력해 주세요");
   const db = (await notionDbs())[0];
   if (!db) throw new Error("노션 일정 DB가 없어요 · 통합을 DB에 연결해 주세요");
-  await invoke("notion_create", { dbId: db.id, title: t.title, ...notionRange(t, new Date().getTimezoneOffset()) });
+  const range = notionRange(t, new Date().getTimezoneOffset());
+  const id = await invoke<string>("notion_create", { dbId: db.id, title: t.title, ...range });
+  if (id && onCreated) onCreated(id, t.title, range.start, range.end);
   emit("cal-changed").catch(() => {}); // 바탕화면이 바로 새로고침
   return `✓ 노션에 추가: ${t.title} (${whenLabel(t)} · ${db.account} · ${db.name})`;
 }

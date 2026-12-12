@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { type CalDb, type CalEvent, appUrl, dayList, eventsOn, isTimetree, shiftYmd, timeOf, ymd, paint } from "../app/calendar";
 import { addTodo } from "../commands";
+import { type Ledger, entryOf, wageGuess } from "../app/ledger";
 import { ICONS } from "../icons";
 import { marked } from "marked";
 import { NoteGraph } from "../graph";
@@ -219,11 +220,45 @@ export function Desktop() {
   const [addTime, setAddTime] = useState("");
   const [addEnd, setAddEnd] = useState(""); // 끝나는 날 (비우면 하루)
   useEffect(() => { setAddDate(day); setAddEnd(""); }, [day]); // 캘린더에서 고른 날이 추가 시작 날짜 (자정에 오늘로 바뀌면 같이)
+  // 알바 가계부(ledger.json): 시급을 붙인 일정. 일정을 새로 읽으면 제목·시간을 맞춤
+  const [ledger, setLedger] = useState<Ledger>({});
+  useEffect(() => { invoke<Ledger>("ledger_all").then(setLedger).catch(() => {}); }, []);
+  useEffect(() => {
+    const items = data.events.filter(e => ledger[e.id]).map(e => [e.id, e.title, e.start, e.end]);
+    if (items.length) invoke<Ledger>("ledger_sync", { items }).then(setLedger).catch(() => {});
+  }, [data.events]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ledgerMark = (e: CalEvent, on: boolean) =>
+    invoke<Ledger>("ledger_set", { id: e.id, entry: on ? entryOf(e, wageGuess(ledger, e.title)) : null }).then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+  const ledgerRemove = (id: string) => invoke<Ledger>("ledger_set", { id, entry: null }).then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+  const ledgerWageTitle = (title: string, wage: number | null, onlyEmpty = true) =>
+    invoke<Ledger>("ledger_wage_title", { title, wage, onlyEmpty }).then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+  // 가계부에 있는 제목과 같은 시간 정해진 일정인데 아직 안 넣은 것 (복사해 만든 알바 등) → "모두 넣기"
+  const ledgerTitles = new Set(Object.values(ledger).map(x => x.title));
+  const ledgerMissing = data.events.filter(e => !ledger[e.id] && ledgerTitles.has(e.title) && e.start.length > 10 && e.end && e.end.length > 10);
+  const ledgerAddMissing = () => invoke<Ledger>("ledger_add_many", { items: ledgerMissing.map(e => [e.id, entryOf(e, wageGuess(ledger, e.title))]) })
+    .then(l => { setLedger(l); setMsg(`가계부에 ${ledgerMissing.length}개 넣었어요`); }).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+  const ledgerWage = (id: string, wage: number | null) => invoke<Ledger>("ledger_wage", { id, wage }).then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+  // 추가 칸의 "₩ 알바": 끝 시각을 받고, 만든 일정을 바로 가계부에 (시급은 같은 제목의 마지막 시급, 없으면 나중에 입력)
+  const [addPay, setAddPay] = useState(false);
+  const [addEndTime, setAddEndTime] = useState("");
+  const [addWage, setAddWage] = useState(""); // 시급(원). 비우면 같은 제목의 마지막 시급
   const add = async (date = day, time = "", until = "") => {
     const t = text.trim();
     if (!t) return;
+    if (addPay && (!time || !addEndTime)) { setMsg("알바는 시작·끝 시각을 넣어 주세요 (일한 시간을 세요)"); return; }
     setText(""); setMsg("노션에 저장 중…");
-    try { setMsg(await addTodo(t, date || day, time || null, until || null)); setAddDate(day); setAddTime(""); setAddEnd(""); } catch (e) { setText(t); setMsg(String(e).replace(/^Error: /, "")); }
+    const typed = addWage.trim() ? Math.max(0, Math.round(+addWage)) : null;
+    const onCreated = addPay ? (id: string, title: string, start: string, end: string | null) => {
+      const wage = typed !== null && Number.isFinite(typed) ? typed : wageGuess(ledger, title);
+      invoke<Ledger>("ledger_set", { id, entry: { title, start, end, wage } })
+        // 시급을 적었으면 같은 제목의 시급 빈 일정도 같이 채움
+        .then(l => wage !== null ? invoke<Ledger>("ledger_wage_title", { title, wage, onlyEmpty: true }) : l)
+        .then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+    } : undefined;
+    try {
+      setMsg(await addTodo(t, date || day, time || null, addPay ? null : until || null, addPay ? addEndTime : null, onCreated) + (addPay ? " · 가계부에 넣었어요" : ""));
+      setAddDate(day); setAddTime(""); setAddEnd(""); setAddEndTime(""); setAddPay(false); setAddWage("");
+    } catch (e) { setText(t); setMsg(String(e).replace(/^Error: /, "")); }
   };
 
   const d = fromYmd(day);
@@ -348,7 +383,7 @@ export function Desktop() {
             ))}
           </ul>
         </section>}
-      </main> : scr === "study" ? <CurriculumBoard onReload={loadVault} /> : <TodoBoard {...{ onMsg: setMsg, list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, calendar: <CalendarPanel day={day} onDay={setDay} onMsg={setMsg} />, addInput: <div className="dk-addbox">
+      </main> : scr === "study" ? <CurriculumBoard onReload={loadVault} /> : <TodoBoard {...{ onMsg: setMsg, list, pos, setAt, cur, today, rel, dayName, left, late: lateList, upcoming, loading: !ready, dbOf, toggleDone, error: data.error, setDay, ledger, ledgerMark, ledgerWage, ledgerRemove, ledgerWageTitle, ledgerMissing: ledgerMissing.length, ledgerAddMissing, monthOf: day.slice(0, 7), calendar: <CalendarPanel day={day} onDay={setDay} onMsg={setMsg} />, addInput: <div className="dk-addbox">
             <input className="dk-add" value={text} placeholder="할 일 적고 Enter · 날짜·시각은 아래에서"
               onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(addDate, addTime, addEnd); }} />
             <div className="dk-addrow">
@@ -360,8 +395,13 @@ export function Desktop() {
               </> : <button className="dk-link" onClick={() => setAddEnd(shiftYmd(addDate, 1))}>+ 끝나는 날</button>}
               {addTime ? <>
                 <input className="dk-add dk-when-in" type="time" value={addTime} title="시각" onChange={e => setAddTime(e.target.value)} />
-                <button className="dk-link" onClick={() => setAddTime("")}>하루 종일로</button>
+                {addPay && <><span className="dk-tilde">~</span><input className="dk-add dk-when-in" type="time" value={addEndTime} title="끝 시각 (일한 시간 계산)" onChange={e => setAddEndTime(e.target.value)} />
+                  <input className="dk-add dk-when-in dk-wage-in" type="number" min={0} step={10} value={addWage} onChange={e => setAddWage(e.target.value)}
+                    placeholder={(() => { const g = wageGuess(ledger, text.trim()); return g ? `시급 ${g.toLocaleString("ko-KR")}` : "시급(원)"; })()} title="시급(원) · 비우면 같은 제목의 마지막 시급" /></>}
+                {!addPay && <button className="dk-link" onClick={() => setAddTime("")}>하루 종일로</button>}
               </> : <button className="dk-link" onClick={() => setAddTime("09:00")}>+ 시각 추가</button>}
+              <button className={`dk-link dk-pay${addPay ? " on" : ""}`} title="알바 가계부에 넣기: 시작·끝 시각으로 일한 시간을 세고, 시급은 나중에 넣어도 돼요"
+                onClick={() => { const on = !addPay; setAddPay(on); if (on) { setAddEnd(""); if (!addTime) setAddTime("09:00"); if (!addEndTime) setAddEndTime(addTime ? addTime : "18:00"); } }}>₩ 알바{addPay ? " ✓" : ""}</button>
               <button className="dk-btn primary" disabled={!text.trim()} onClick={() => add(addDate, addTime, addEnd)}>추가</button>
             </div>
           </div> }} />}

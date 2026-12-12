@@ -204,7 +204,7 @@ pub async fn create(accts: &[NotionAccount], db: &Db, title: &str, start: &str, 
 }
 
 // create + 새 페이지 id 돌려주기 (복사에서 본문을 붙일 때 씀)
-async fn create_page(accts: &[NotionAccount], db: &Db, title: &str, start: &str, end: Option<&str>) -> Result<String, String> {
+pub async fn create_page(accts: &[NotionAccount], db: &Db, title: &str, start: &str, end: Option<&str>) -> Result<String, String> {
     let mut props = json!({
         db.title_prop.clone(): { "title": [{ "text": { "content": title } }] },
         db.date_prop.clone(): { "date": { "start": start, "end": end } },

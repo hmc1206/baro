@@ -638,6 +638,32 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-tl span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dk-tl li.dk-blank::before, .dk-tl li.dk-blank::after { display: none; }
 .dk-tl li.dk-blank { padding-left: 0; }
+/* 알바 가계부: 일정 옆 ₩ 버튼, 이 달·지난달 합계, 일정별 시급 입력 */
+.dk-tl span { flex: 1; }
+.dk-paybtn { flex: none; width: 22px; height: 20px; border-radius: 6px; font-size: 11px; font-weight: 700; color: var(--muted); opacity: .35; }
+.dk-tl li:hover .dk-paybtn { opacity: 1; } .dk-paybtn:hover { background: rgba(255,255,255,.12); }
+.dk-paybtn.on { opacity: 1; color: var(--accent-ink); background: var(--accent); }
+.dk-ledger { margin-top: 8px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.dk-ledger-sum { display: flex; gap: 10px; cursor: pointer; }
+.dk-ledger-sum > div { flex: 1; display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,.05); }
+.dk-ledger-sum > div:hover { background: rgba(255,255,255,.09); }
+.dk-ledger-sum span { font-size: 11px; color: var(--muted); } .dk-ledger-sum b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.dk-ledger-sum em { font-style: normal; font-size: 11px; color: var(--muted); } .dk-ledger-sum .prev b { font-size: 14px; color: var(--muted); }
+.dk-ledger-warn { margin: 0; font-size: 11px; color: #f0b35a; cursor: pointer; }
+.dk-ledger-empty { margin: 8px 0 0; font-size: 11px; color: var(--muted); }
+.dk-ledger-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 18vh; display: flex; flex-direction: column; gap: 2px; }
+.dk-ledger-list li { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 2px; }
+.dk-ledger-list .d { width: 74px; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dk-ledger-list .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-ledger-list .h { width: 50px; flex: none; text-align: right; color: var(--muted); }
+.dk-ledger-list input { width: 70px; flex: none; padding: 3px 6px; border-radius: 6px; background: rgba(0,0,0,.25); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); font-size: 12px; text-align: right; }
+.dk-ledger-list .p { width: 70px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.dk-pay.on { color: var(--accent-hi); font-weight: 700; }
+.dk-wage-in { width: 96px; }
+.dk-ledger-wage { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #f0b35a; }
+.dk-ledger-wage span { flex: 1; min-width: 0; }
+.dk-ledger-wage input { width: 84px; padding: 4px 6px; border-radius: 6px; background: rgba(0,0,0,.25); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); font-size: 12px; text-align: right; color: var(--text); }
+.dk-ledger-wage .dk-btn { padding: 4px 9px; font-size: 12px; }
 /* 독: 화면 전환 버튼 */
 .dk-dock button.dk-scr.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-hi); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .dk-dock button.dk-scr.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -7px; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent); }
