@@ -643,7 +643,11 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-paybtn { flex: none; width: 22px; height: 20px; border-radius: 6px; font-size: 11px; font-weight: 700; color: var(--muted); opacity: .35; }
 .dk-tl li:hover .dk-paybtn { opacity: 1; } .dk-paybtn:hover { background: rgba(255,255,255,.12); }
 .dk-paybtn.on { opacity: 1; color: var(--accent-ink); background: var(--accent); }
-.dk-ledger { margin-top: 8px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.dk-ledger { margin-top: 8px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+/* 가계부를 펼쳐도 카드가 커지지 않게: 카드 높이는 고정, 목록만 안에서 스크롤 (커지면 옆 '오늘 순서' 칸이 눌려 추가 칸이 잘림) */
+.dk-board .dk-time { max-height: 36vh; overflow: hidden; }
+.dk-time .dk-tl { flex: none; max-height: 11vh; }
+.dk-ledger > * { flex: none; }
 .dk-ledger-sum { display: flex; gap: 10px; cursor: pointer; }
 .dk-ledger-sum > div { flex: 1; display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,.05); }
 .dk-ledger-sum > div:hover { background: rgba(255,255,255,.09); }
@@ -651,7 +655,8 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-ledger-sum em { font-style: normal; font-size: 11px; color: var(--muted); } .dk-ledger-sum .prev b { font-size: 14px; color: var(--muted); }
 .dk-ledger-warn { margin: 0; font-size: 11px; color: #f0b35a; cursor: pointer; }
 .dk-ledger-empty { margin: 8px 0 0; font-size: 11px; color: var(--muted); }
-.dk-ledger-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 18vh; display: flex; flex-direction: column; gap: 2px; }
+.dk-time:has(.dk-ledger-list) .dk-tl { display: none; } /* 펼치면 타임라인 자리에 목록 (카드 높이를 그대로 둠) */
+.dk-ledger .dk-ledger-list { flex: none; list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 15vh; display: flex; flex-direction: column; gap: 2px; }
 .dk-ledger-list li { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 2px; }
 .dk-ledger-list .d { width: 74px; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dk-ledger-list .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
