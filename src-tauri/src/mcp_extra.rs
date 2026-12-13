@@ -140,3 +140,68 @@ mod tests {
         assert_eq!(won(0), "0원");
     }
 }
+
+// ---- 일정 삭제·변경 (헤이 맥이 확인을 받은 뒤 부름). id는 list_todos의 id= ----
+async fn find_event(accts: &[crate::config::NotionAccount], id: &str) -> Result<crate::notion::Event, String> {
+    let today = Local::now().date_naive();
+    let (from, to) = ((today - Duration::days(60)).to_string(), (today + Duration::days(366)).to_string());
+    let (ev, _) = crate::notion::events(accts, &from, &to).await?;
+    let norm = |s: &str| s.replace('-', "");
+    ev.into_iter().find(|e| norm(&e.id) == norm(id)).ok_or_else(|| format!("그 일정을 찾지 못했어요: {id}"))
+}
+
+fn short(s: &str) -> String { if s.len() >= 16 && s.as_bytes()[10] == b'T' { format!("{} {}", &s[..10], &s[11..16]) } else { s.to_string() } }
+
+pub async fn delete_todo(accts: &[crate::config::NotionAccount], id: &str) -> Result<String, String> {
+    let e = find_event(accts, id).await?;
+    crate::notion::trash(accts, &e.account, &e.id, false).await?;
+    Ok(format!("노션 휴지통으로 옮겼어요: {} ({})", e.title, short(&e.start)))
+}
+
+// 날짜·시각·제목 중 준 것만 바꿈. 기간(끝)이 있으면 같은 길이로 함께 옮김
+pub fn moved(start: &str, end: Option<&str>, date: Option<&str>, time: Option<&str>, offset: &str) -> (String, Option<String>) {
+    let had_time = start.len() > 10;
+    let d = date.unwrap_or(&start[..10.min(start.len())]).to_string();
+    let t = time.map(str::to_string).or_else(|| if had_time { start.get(11..16).map(str::to_string) } else { None });
+    let new_start = match &t { Some(t) => format!("{d}T{t}:00{offset}"), None => d.clone() };
+    let new_end = end.and_then(|e| {
+        if had_time && e.len() > 10 && t.is_some() {
+            let (a, b) = (chrono::DateTime::parse_from_rfc3339(start).ok()?, chrono::DateTime::parse_from_rfc3339(e).ok()?);
+            let ns = chrono::DateTime::parse_from_rfc3339(&new_start).ok()?;
+            Some((ns + (b - a)).to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
+        } else if !had_time && e.len() == 10 && t.is_none() {
+            let (a, b) = (chrono::NaiveDate::parse_from_str(&start[..10], "%Y-%m-%d").ok()?, chrono::NaiveDate::parse_from_str(e, "%Y-%m-%d").ok()?);
+            let ns = chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()?;
+            Some((ns + (b - a)).to_string())
+        } else { None }
+    });
+    (new_start, new_end)
+}
+
+pub async fn update_todo(accts: &[crate::config::NotionAccount], id: &str, title: Option<&str>, date: Option<&str>, time: Option<&str>) -> Result<String, String> {
+    if title.is_none() && date.is_none() && time.is_none() { return Err("바꿀 내용(title·date·time)이 없어요".into()); }
+    let e = find_event(accts, id).await?;
+    let db = crate::notion::find_db(accts, &e.db_id).await?;
+    let offset = Local::now().format("%:z").to_string();
+    let (start, end) = moved(&e.start, e.end.as_deref(), date, time, &offset);
+    let title = title.unwrap_or(&e.title);
+    crate::notion::edit(accts, &e.account, &e.id, &db, title, &start, end.as_deref()).await?;
+    Ok(format!("바꿨어요: {} ({}) → {} ({})", e.title, short(&e.start), title, short(&start)))
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::moved;
+    #[test]
+    fn moves_with_duration() {
+        let (s, e) = moved("2026-12-13T23:00:00.000+09:00", Some("2026-12-14T06:00:00.000+09:00"), None, Some("22:00"), "+09:00");
+        assert_eq!(s, "2026-12-13T22:00:00+09:00");
+        assert_eq!(e.unwrap(), "2026-12-14T05:00:00.000+09:00");
+        let (s, e) = moved("2026-12-14", None, Some("2026-12-16"), None, "+09:00");
+        assert_eq!((s.as_str(), e), ("2026-12-16", None));
+        let (s, e) = moved("2026-12-14", Some("2026-12-15"), Some("2026-12-20"), None, "+09:00");
+        assert_eq!((s.as_str(), e.as_deref()), ("2026-12-20", Some("2026-12-21")));
+        let (s, _) = moved("2026-12-14", None, None, Some("15:30"), "+09:00");
+        assert_eq!(s, "2026-12-14T15:30:00+09:00");
+    }
+}
