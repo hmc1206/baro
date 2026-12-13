@@ -103,6 +103,12 @@ fn tools() -> Value {
               "date": { "type": "string", "description": "YYYY-MM-DD" },
               "time": { "type": "string", "description": "HH:MM 24h" } },
             "required": ["id"] } },
+        { "name": "complete_todo",
+          "description": "Mark a Notion todo as done (or not done with done=false) using its checkbox. `id` is the id= from list_todos.",
+          "inputSchema": { "type": "object", "properties": {
+              "id": { "type": "string" },
+              "done": { "type": "boolean", "description": "default true" } },
+            "required": ["id"] } },
         { "name": "quick_memo",
           "description": "Append one line to today's Daily note in the vault (03_Daily/YYYY-MM-DD.md, '- HH:MM text'), same as Baro's quick memo.",
           "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] } },
@@ -144,6 +150,7 @@ async fn call(name: &str, a: &Value) -> Result<String, String> {
             let time = s("time").map(clock).transpose()?;
             crate::mcp_extra::update_todo(accounts(&c)?, s("id").ok_or("id가 비었어요")?, s("title"), day.as_deref(), time.as_deref()).await
         }
+        "complete_todo" => { let c = load()?; crate::mcp_extra::complete_todo(accounts(&c)?, s("id").ok_or("id가 비었어요")?, a["done"].as_bool().unwrap_or(true)).await }
         "quick_memo" => crate::mcp_extra::quick_memo(&load_plain()?.vault_dir, s("text").ok_or("text가 비었어요")?),
         "morning_brief" => { let c = load()?; crate::mcp_extra::morning_brief(accounts(&c)?).await }
         "ledger_month" => crate::mcp_extra::ledger_month(&data_dir(), s("month")),
@@ -278,6 +285,6 @@ mod tests {
     fn lists_tools() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
-        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "delete_todo", "update_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "next_study"]);
+        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "delete_todo", "update_todo", "complete_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "next_study"]);
     }
 }

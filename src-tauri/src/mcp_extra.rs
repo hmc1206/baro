@@ -205,3 +205,12 @@ mod move_tests {
         assert_eq!(s, "2026-12-14T15:30:00+09:00");
     }
 }
+
+// 완료 표시: 노션 DB의 체크박스(done_prop)를 켜거나 끔
+pub async fn complete_todo(accts: &[crate::config::NotionAccount], id: &str, done: bool) -> Result<String, String> {
+    let e = find_event(accts, id).await?;
+    let db = crate::notion::find_db(accts, &e.db_id).await?;
+    let prop = db.done_prop.as_deref().ok_or_else(|| format!("'{}' DB에는 완료 체크박스가 없어요", db.name))?;
+    crate::notion::set_done(accts, &e.account, &e.id, prop, done).await?;
+    Ok(format!("{}: {} ({})", if done { "완료로 표시했어요" } else { "완료를 취소했어요" }, e.title, short(&e.start)))
+}
