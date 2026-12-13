@@ -214,3 +214,49 @@ pub async fn complete_todo(accts: &[crate::config::NotionAccount], id: &str, don
     crate::notion::set_done(accts, &e.account, &e.id, prop, done).await?;
     Ok(format!("{}: {} ({})", if done { "완료로 표시했어요" } else { "완료를 취소했어요" }, e.title, short(&e.start)))
 }
+
+// ---- 1단계 (헤이 맥): 오늘 메모 읽기·지우기, 알바 시간 기록 ----
+fn is_log(line: &str) -> bool { line.contains("[[") } // Obsidian 자동 저장 기록은 메모가 아님
+
+pub fn memo_read(vault: &str, date: Option<&str>) -> Result<String, String> {
+    let d = date.map(str::to_string).unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
+    let items: Vec<String> = crate::wiki::daily_items(vault, &d).into_iter().filter(|(_, l)| !is_log(l)).map(|(i, l)| format!("i={i} | {}", l.trim())).collect();
+    if items.is_empty() { return Ok(format!("{d}: 메모가 없어요")); }
+    Ok(format!("{d} 메모 {}개\n{}", items.len(), items.join("\n")))
+}
+
+pub fn memo_remove(vault: &str, date: Option<&str>, index: usize, first: &str) -> Result<String, String> {
+    let d = date.map(str::to_string).unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
+    let (_, removed) = crate::wiki::remove_daily(vault, &d, index, first)?;
+    Ok(format!("메모를 지웠어요: {}", removed.trim()))
+}
+
+// 알바 시간 기록: 그날 같은 제목 일정이 있으면 가계부에만 넣고, 없으면 시작·끝 시각으로 노션 일정을 만든 뒤 넣음. 시급은 같은 제목의 최근 값
+pub async fn ledger_log(accts: &[crate::config::NotionAccount], dir: &Path, title: Option<&str>, date: &str, start: Option<&str>, end: Option<&str>) -> Result<String, String> {
+    let title = match title { Some(t) => t.to_string(), None => crate::ledger::last_title(dir).ok_or("알바 이름을 말해 주세요 (가계부가 비어 있어요)")? };
+    let wage = crate::ledger::last_wage(dir, &title);
+    let (ev, _) = crate::notion::events(accts, date, date).await?;
+    let hit = ev.iter().find(|e| e.title.trim() == title && e.start.starts_with(date));
+    let tz = Local::now().format("%:z").to_string();
+    let (id, s, e, made) = match (hit, start, end) {
+        (Some(h), None, None) | (Some(h), _, _) if start.is_none() || end.is_none() || hit.is_some() => (h.id.clone(), h.start.clone(), h.end.clone(), false),
+        (_, Some(a), Some(b)) => {
+            let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|e| e.to_string())?;
+            let end_day = if b <= a { day + Duration::days(1) } else { day };
+            let s = format!("{date}T{a}:00.000{tz}");
+            let e = format!("{end_day}T{b}:00.000{tz}");
+            let (dbs, errs) = crate::notion::databases(accts).await;
+            let db = dbs.first().ok_or_else(|| format!("노션 일정 DB가 없어요 {}", errs.join(" / ")))?;
+            let id = crate::notion::create_page(accts, db, &title, &s, Some(&e)).await?;
+            (id, s, Some(e), true)
+        }
+        _ => return Err(format!("{date}에 '{title}' 일정이 없어요. 시작·끝 시각을 같이 말해 주세요")),
+    };
+    let Some(e_end) = e.clone() else { return Err(format!("'{title}' 일정에 끝 시각이 없어서 일한 시간을 알 수 없어요")) };
+    let new = crate::ledger::insert(dir, &id, crate::ledger::Entry { title: title.clone(), start: s.clone(), end: Some(e_end.clone()), wage })?;
+    let mins = chrono::DateTime::parse_from_rfc3339(&e_end).ok().zip(chrono::DateTime::parse_from_rfc3339(&s).ok()).map(|(b, a)| (b - a).num_minutes()).unwrap_or(0);
+    let pay = wage.map(|w| w as i64 * mins / 60);
+    let head = if !new { "이미 가계부에 있어요" } else if made { "일정을 만들고 가계부에 기록했어요" } else { "가계부에 기록했어요" };
+    let dur = if mins % 60 > 0 { format!("{}시간 {}분", mins / 60, mins % 60) } else { format!("{}시간", mins / 60) };
+    Ok(format!("{head}: {title} {} ~ {} · {dur} · {} · id={id}", short(&s), short(&e_end), pay.map(|p| format!("{p}원")).unwrap_or("시급 없음".into())))
+}

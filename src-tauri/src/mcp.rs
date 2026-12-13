@@ -90,7 +90,8 @@ fn tools() -> Value {
               "title": { "type": "string" },
               "date": { "type": "string", "description": "YYYY-MM-DD (default today)" },
               "time": { "type": "string", "description": "HH:MM 24h, optional" },
-              "end_date": { "type": "string", "description": "YYYY-MM-DD for a multi-day todo, optional" } },
+              "end_date": { "type": "string", "description": "YYYY-MM-DD for a multi-day todo, optional" },
+              "end_time": { "type": "string", "description": "HH:MM 24h end time, optional (needs time; earlier than time = next day)" } },
             "required": ["title"] } },
         { "name": "delete_todo",
           "description": "Move a Notion todo/event to the Notion trash. `id` is the id= from list_todos. Confirm with the user first.",
@@ -121,6 +122,20 @@ fn tools() -> Value {
         { "name": "ai_news",
           "description": "Latest Korean Google News headlines for a topic (e.g. 'AI 뉴스', 'OpenAI'). Empty query = top news.",
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } } } },
+        { "name": "memo_read",
+          "description": "Today's memos from the Daily note (lines '- HH:MM text', not autosave log lines). Each line has i= for memo_remove.",
+          "inputSchema": { "type": "object", "properties": { "date": { "type": "string", "description": "YYYY-MM-DD (default today)" } } } },
+        { "name": "memo_remove",
+          "description": "Remove one memo from the Daily note. `index` is i= and `first` the exact line from memo_read. Confirm with the user first.",
+          "inputSchema": { "type": "object", "properties": {
+              "index": { "type": "integer" }, "first": { "type": "string" },
+              "date": { "type": "string", "description": "YYYY-MM-DD (default today)" } },
+            "required": ["index", "first"] } },
+        { "name": "ledger_log",
+          "description": "Record a part-time shift in the ledger. If a todo with that title exists on the date it is added; otherwise a Notion event is created from start/end (HH:MM; end before start = overnight). Wage comes from the latest entry with the same title. Title defaults to the latest ledger title. Confirm with the user first.",
+          "inputSchema": { "type": "object", "properties": {
+              "title": { "type": "string" }, "date": { "type": "string", "description": "YYYY-MM-DD (default today)" },
+              "start": { "type": "string", "description": "HH:MM" }, "end": { "type": "string", "description": "HH:MM" } } } },
         { "name": "next_study",
           "description": "What to study next in each curriculum field (frontend, backend, CS, security, AI), using Baro's 'next up' rule and progress.",
           "inputSchema": { "type": "object", "properties": {} } },
@@ -140,8 +155,13 @@ async fn call(name: &str, a: &Value) -> Result<String, String> {
         "add_todo" => {
             let day = match s("date") { Some(d) => date(d)?, None => today() };
             let time = s("time").map(clock).transpose()?;
-            let until = s("end_date").map(date).transpose()?.filter(|e| *e > day);
-            add(s("title").ok_or("title이 비었어요")?, &day, time.as_deref(), until.as_deref()).await
+            let mut until = s("end_date").map(date).transpose()?.filter(|e| *e > day);
+            let end_time = s("end_time").map(clock).transpose()?;
+            if let (Some(t), Some(et)) = (time.as_deref(), end_time.as_deref()) {
+                if until.is_none() && et <= t { until = Some((chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").unwrap() + chrono::Duration::days(1)).to_string()); }
+                if until.is_none() { until = Some(day.clone()); }
+            }
+            add(s("title").ok_or("title이 비었어요")?, &day, time.as_deref(), until.as_deref(), end_time.as_deref()).await
         }
         "delete_todo" => { let c = load()?; crate::mcp_extra::delete_todo(accounts(&c)?, s("id").ok_or("id가 비었어요")?).await }
         "update_todo" => {
@@ -155,6 +175,16 @@ async fn call(name: &str, a: &Value) -> Result<String, String> {
         "morning_brief" => { let c = load()?; crate::mcp_extra::morning_brief(accounts(&c)?).await }
         "ledger_month" => crate::mcp_extra::ledger_month(&data_dir(), s("month")),
         "ai_news" => crate::mcp_extra::news(s("query").unwrap_or("")).await,
+        "memo_read" => crate::mcp_extra::memo_read(&load_plain()?.vault_dir, s("date").map(date).transpose()?.as_deref()),
+        "memo_remove" => crate::mcp_extra::memo_remove(&load_plain()?.vault_dir, s("date").map(date).transpose()?.as_deref(),
+            a["index"].as_u64().ok_or("index가 비었어요")? as usize, s("first").ok_or("first가 비었어요")?),
+        "ledger_log" => {
+            let c = load()?;
+            let day = match s("date") { Some(d) => date(d)?, None => today() };
+            let st = s("start").map(clock).transpose()?;
+            let en = s("end").map(clock).transpose()?;
+            crate::mcp_extra::ledger_log(accounts(&c)?, &data_dir(), s("title"), &day, st.as_deref(), en.as_deref()).await
+        }
         "next_study" => {
             let c = load_plain()?;
             let dir = c.note_searches.iter().find(|n| n.kind == "curriculum").map(|n| n.dir.clone()).ok_or("Baro에 커리큘럼 검색이 없어요")?;
@@ -258,17 +288,17 @@ async fn todos(start: &str, end: &str) -> Result<String, String> {
 // "2026-11-28T15:00:00.000+09:00" → "2026-11-28 15:00"
 fn short(s: &str) -> String { if s.len() >= 16 && s.as_bytes()[10] == b'T' { format!("{} {}", &s[..10], &s[11..16]) } else { s.to_string() } }
 
-async fn add(title: &str, day: &str, time: Option<&str>, until: Option<&str>) -> Result<String, String> {
+async fn add(title: &str, day: &str, time: Option<&str>, until: Option<&str>, end_time: Option<&str>) -> Result<String, String> {
     let c = load()?;
     let accts = accounts(&c)?;
     let (dbs, errs) = crate::notion::databases(accts).await;
     let db = dbs.first().ok_or_else(|| format!("노션 일정 DB가 없어요 · 통합을 DB에 연결해 주세요 {}", errs.join(" / ")))?;
     let at = |d: &str| match time { Some(t) => format!("{d}T{t}:00{}", chrono::Local::now().format("%:z")), None => d.to_string() };
     let start = at(day);
-    let end = until.map(at);
+    let end = until.map(|u| match end_time { Some(et) => format!("{u}T{et}:00{}", chrono::Local::now().format("%:z")), None => at(u) });
     crate::notion::create(accts, db, title, &start, end.as_deref()).await?;
     Ok(format!("노션에 추가했어요: {title} ({}{}{} · {} · {})", day, time.map(|t| format!(" {t}")).unwrap_or_default(),
-        until.map(|u| format!(" ~ {u}")).unwrap_or_default(), db.account, db.name))
+        match (until, end_time) { (Some(u), Some(et)) if u == day => format!("~{et}"), (Some(u), Some(et)) => format!(" ~ {u} {et}"), (Some(u), None) => format!(" ~ {u}"), _ => String::new() }, db.account, db.name))
 }
 
 #[cfg(test)]
@@ -285,6 +315,6 @@ mod tests {
     fn lists_tools() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
-        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "delete_todo", "update_todo", "complete_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "next_study"]);
+        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "delete_todo", "update_todo", "complete_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "memo_read", "memo_remove", "ledger_log", "next_study"]);
     }
 }

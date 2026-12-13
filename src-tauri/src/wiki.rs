@@ -583,6 +583,13 @@ pub fn restore_record(dir: &str, file: &str, line: usize, block: &str) -> Result
 pub fn remove_daily(vault: &str, date: &str, index: usize, first: &str) -> Result<(usize, String), String> {
     remove_item_at(&daily_file(vault, date)?, None, index, first)
 }
+// 헤이 맥용: 오늘 Daily 노트의 목록 항목 (지우기 번호, 첫 줄)
+pub fn daily_items(vault: &str, date: &str) -> Vec<(usize, String)> {
+    let text = read_daily(vault, date);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let Ok((a, b)) = record_bounds(&lines, None) else { return vec![] };
+    items_in(&lines, a, b).iter().enumerate().map(|(i, &(s, _))| (i, lines[s].to_string())).collect()
+}
 pub fn restore_daily(vault: &str, date: &str, line: usize, block: &str) -> Result<(), String> { insert_at(&daily_file(vault, date)?, line, block) }
 
 #[cfg(test)]

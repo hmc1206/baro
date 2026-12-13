@@ -46,6 +46,21 @@ fn sync(map: &mut Map, items: &[(String, String, String, Option<String>)]) -> bo
     changed
 }
 
+// 헤이 맥(MCP)용: 항목 하나 넣기 (이미 있으면 false), 같은 제목의 가장 최근 시급
+pub fn insert(dir: &Path, id: &str, e: Entry) -> Result<bool, String> {
+    let mut m = load(dir);
+    if m.contains_key(id) || m.values().any(|x| x.title == e.title && x.start == e.start) { return Ok(false); }
+    m.insert(id.to_string(), e);
+    save(dir, &m)?;
+    Ok(true)
+}
+pub fn last_wage(dir: &Path, title: &str) -> Option<u32> {
+    load(dir).values().filter(|e| e.title == title && e.wage.is_some()).max_by(|a, b| a.start.cmp(&b.start)).and_then(|e| e.wage)
+}
+pub fn last_title(dir: &Path) -> Option<String> {
+    load(dir).values().max_by(|a, b| a.start.cmp(&b.start)).map(|e| e.title.clone())
+}
+
 #[tauri::command]
 pub fn ledger_all(app: AppHandle) -> Map { load(&crate::data_dir(&app)) }
 
