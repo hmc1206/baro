@@ -260,3 +260,33 @@ pub async fn ledger_log(accts: &[crate::config::NotionAccount], dir: &Path, titl
     let dur = if mins % 60 > 0 { format!("{}시간 {}분", mins / 60, mins % 60) } else { format!("{}시간", mins / 60) };
     Ok(format!("{head}: {title} {} ~ {} · {dur} · {} · id={id}", short(&s), short(&e_end), pay.map(|p| format!("{p}원")).unwrap_or("시급 없음".into())))
 }
+
+// ---- 3단계: 공부 체크. 분야의 '다음 공부'(또는 이름이 맞는 개념)를 완료/학습 중/복습 필요로 표시 (Baro 화면의 상태 바꾸기와 같은 함수) ----
+pub fn study_check(dir: &str, field: Option<&str>, name: Option<&str>, state: &str) -> Result<String, String> {
+    let d = Path::new(dir);
+    let want = field.map(|f| FIELDS.iter().find(|x| x.0 == f.to_lowercase() || x.2 == f).map(|x| x.2.to_string()).unwrap_or(f.to_string()));
+    for e in std::fs::read_dir(d).map_err(|e| e.to_string())?.flatten() {
+        let p = e.path();
+        let fname = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
+        if p.extension().and_then(|x| x.to_str()) != Some("md") || fname.starts_with("._") { continue; }
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        if !is_hub(&text) { continue; }
+        let fld = field_of(&text).map(|f| f.1).unwrap_or_default();
+        if want.as_ref().is_some_and(|w| *w != fld) { continue; }
+        let list = concepts(&text);
+        let c = match name {
+            Some(n) => list.iter().find(|c| c.name.contains(n)),
+            None => {
+                let id = |n: &str| n.split_whitespace().next().unwrap_or("").to_string();
+                let st: std::collections::HashMap<String, &str> = list.iter().map(|c| (id(&c.name), c.status.as_str())).collect();
+                let open = |c: &Concept| c.prereq.iter().all(|p| st.get(p).is_none_or(|s| *s == "완료"));
+                list.iter().find(|c| c.status == "학습 중").or_else(|| list.iter().find(|c| c.status != "완료" && c.status != "복습 필요" && open(c)))
+            }
+        };
+        let Some(c) = c else { continue };
+        let (i, line) = crate::wiki::task_index_of(&text, &format!("|{}]]", c.name)).or_else(|| crate::wiki::task_index_of(&text, &c.name)).ok_or("허브에서 그 줄을 찾지 못했어요")?;
+        crate::wiki::set_task_state(dir, &p.to_string_lossy(), i, &line, state)?;
+        return Ok(format!("{fld}: {} → {state}", c.name));
+    }
+    Err(match (field, name) { (None, None) => "분야나 개념 이름을 알려 주세요".into(), _ => "맞는 개념을 찾지 못했어요".into() })
+}

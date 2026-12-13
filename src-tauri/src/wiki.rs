@@ -314,6 +314,27 @@ fn find_task(src: &str, index: usize, text: &str) -> Result<(usize, usize, usize
     Err("체크할 항목을 찾지 못했어요. 목록을 다시 열어 주세요.".into())
 }
 
+// 헤이 맥(MCP)용: 파일 안 할 일 줄 중 needle이 들어간 첫 줄의 (index, 내용). toggle_task·set_task_state와 같은 순서로 셈
+pub fn task_index_of(src: &str, needle: &str) -> Option<(usize, String)> {
+    let mut start = 0;
+    if let Some(rest) = src.strip_prefix("---\n") {
+        if let Some(e) = rest.find("\n---") { start = src[4 + e + 1..].find('\n').map(|k| 4 + e + 1 + k + 1).unwrap_or(src.len()); }
+    }
+    let (mut n, mut fence) = (0usize, "");
+    for line in src[start..].split('\n') {
+        let l = line.trim_end_matches('\r');
+        let tr = l.trim_start();
+        let f3 = if tr.starts_with("```") { "```" } else if tr.starts_with("~~~") { "~~~" } else { "" };
+        if !f3.is_empty() { if fence.is_empty() { fence = f3; } else if f3 == fence { fence = ""; } continue; }
+        if !fence.is_empty() { continue; }
+        if let Some((_, _, rest)) = task_marker(l) {
+            if rest.contains(needle) { return Some((n, rest.to_string())); }
+            n += 1;
+        }
+    }
+    None
+}
+
 fn write_atomic(f: &Path, out: &str) -> Result<(), String> {
     let tmp = f.with_extension("md.baro-tmp");
     std::fs::write(&tmp, out).map_err(|e| e.to_string())?;

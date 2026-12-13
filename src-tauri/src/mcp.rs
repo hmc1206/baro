@@ -91,7 +91,8 @@ fn tools() -> Value {
               "date": { "type": "string", "description": "YYYY-MM-DD (default today)" },
               "time": { "type": "string", "description": "HH:MM 24h, optional" },
               "end_date": { "type": "string", "description": "YYYY-MM-DD for a multi-day todo, optional" },
-              "end_time": { "type": "string", "description": "HH:MM 24h end time, optional (needs time; earlier than time = next day)" } },
+              "end_time": { "type": "string", "description": "HH:MM 24h end time, optional (needs time; earlier than time = next day)" },
+              "calendar": { "type": "string", "description": "Which Notion DB: part of its account or name (e.g. '과제', '회사'). Default: first DB" } },
             "required": ["title"] } },
         { "name": "delete_todo",
           "description": "Move a Notion todo/event to the Notion trash. `id` is the id= from list_todos. Confirm with the user first.",
@@ -136,6 +137,11 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {
               "title": { "type": "string" }, "date": { "type": "string", "description": "YYYY-MM-DD (default today)" },
               "start": { "type": "string", "description": "HH:MM" }, "end": { "type": "string", "description": "HH:MM" } } } },
+        { "name": "study_check",
+          "description": "Set a curriculum concept's state (완료 default, 학습 중, 복습 필요). Without name it uses that field's next-up concept (same rule as next_study). field: frontend/backend/cs/security/ai or 프론트엔드/백엔드/CS/보안/AI.",
+          "inputSchema": { "type": "object", "properties": {
+              "field": { "type": "string" }, "name": { "type": "string" },
+              "state": { "type": "string", "description": "완료 | 학습 중 | 복습 필요 | 학습 전" } } } },
         { "name": "next_study",
           "description": "What to study next in each curriculum field (frontend, backend, CS, security, AI), using Baro's 'next up' rule and progress.",
           "inputSchema": { "type": "object", "properties": {} } },
@@ -161,7 +167,7 @@ async fn call(name: &str, a: &Value) -> Result<String, String> {
                 if until.is_none() && et <= t { until = Some((chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").unwrap() + chrono::Duration::days(1)).to_string()); }
                 if until.is_none() { until = Some(day.clone()); }
             }
-            add(s("title").ok_or("title이 비었어요")?, &day, time.as_deref(), until.as_deref(), end_time.as_deref()).await
+            add(s("title").ok_or("title이 비었어요")?, &day, time.as_deref(), until.as_deref(), end_time.as_deref(), s("calendar")).await
         }
         "delete_todo" => { let c = load()?; crate::mcp_extra::delete_todo(accounts(&c)?, s("id").ok_or("id가 비었어요")?).await }
         "update_todo" => {
@@ -184,6 +190,11 @@ async fn call(name: &str, a: &Value) -> Result<String, String> {
             let st = s("start").map(clock).transpose()?;
             let en = s("end").map(clock).transpose()?;
             crate::mcp_extra::ledger_log(accounts(&c)?, &data_dir(), s("title"), &day, st.as_deref(), en.as_deref()).await
+        }
+        "study_check" => {
+            let c = load_plain()?;
+            let dir = c.note_searches.iter().find(|n| n.kind == "curriculum").map(|n| n.dir.clone()).ok_or("Baro에 커리큘럼 검색이 없어요")?;
+            crate::mcp_extra::study_check(&dir, s("field"), s("name"), s("state").unwrap_or("완료"))
         }
         "next_study" => {
             let c = load_plain()?;
@@ -288,11 +299,14 @@ async fn todos(start: &str, end: &str) -> Result<String, String> {
 // "2026-11-28T15:00:00.000+09:00" → "2026-11-28 15:00"
 fn short(s: &str) -> String { if s.len() >= 16 && s.as_bytes()[10] == b'T' { format!("{} {}", &s[..10], &s[11..16]) } else { s.to_string() } }
 
-async fn add(title: &str, day: &str, time: Option<&str>, until: Option<&str>, end_time: Option<&str>) -> Result<String, String> {
+async fn add(title: &str, day: &str, time: Option<&str>, until: Option<&str>, end_time: Option<&str>, cal: Option<&str>) -> Result<String, String> {
     let c = load()?;
     let accts = accounts(&c)?;
     let (dbs, errs) = crate::notion::databases(accts).await;
-    let db = dbs.first().ok_or_else(|| format!("노션 일정 DB가 없어요 · 통합을 DB에 연결해 주세요 {}", errs.join(" / ")))?;
+    let db = match cal {
+        Some(c) => dbs.iter().find(|d| d.name.contains(c) || d.account.contains(c)).ok_or_else(|| format!("'{c}' 캘린더가 없어요. 있는 것: {}", dbs.iter().map(|d| format!("{} · {}", d.account, d.name)).collect::<Vec<_>>().join(", ")))?,
+        None => dbs.first().ok_or_else(|| format!("노션 일정 DB가 없어요 · 통합을 DB에 연결해 주세요 {}", errs.join(" / ")))?,
+    };
     let at = |d: &str| match time { Some(t) => format!("{d}T{t}:00{}", chrono::Local::now().format("%:z")), None => d.to_string() };
     let start = at(day);
     let end = until.map(|u| match end_time { Some(et) => format!("{u}T{et}:00{}", chrono::Local::now().format("%:z")), None => at(u) });
@@ -315,6 +329,6 @@ mod tests {
     fn lists_tools() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
-        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "delete_todo", "update_todo", "complete_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "memo_read", "memo_remove", "ledger_log", "next_study"]);
+        assert_eq!(names, ["search_notes", "read_note", "list_todos", "add_todo", "delete_todo", "update_todo", "complete_todo", "quick_memo", "morning_brief", "ledger_month", "ai_news", "memo_read", "memo_remove", "ledger_log", "study_check", "next_study"]);
     }
 }
