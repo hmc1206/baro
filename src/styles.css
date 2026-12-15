@@ -931,7 +931,7 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 /* 할 일 화면: 달력을 크게, 아래 카드 세 개(요약·시간·다가오는 일)는 낮게 고정하고 목록은 카드 안에서 스크롤
    (낮은 화면·좁은 창은 위 반응형 규칙 그대로) */
 @media (min-width: 1001px) and (min-height: 801px) {
-  .dk-board { grid-template-rows: auto minmax(0, 1fr) clamp(150px, 17vh, 210px); }
+  .dk-board:not(.dk-cu) { grid-template-rows: auto minmax(0, 1fr) clamp(150px, 17vh, 210px); } /* 커리큘럼(dk-cu)은 두 칸 한 줄 */
   .dk-board :is(.dk-sum, .dk-time, .dk-soon) { padding: 12px 16px; gap: 8px; }
   .dk-board :is(.dk-time, .dk-soon) { overflow: hidden; max-height: none; } /* 요약은 위로 펼치는 목록이 있어서 자르지 않음 */
   .dk-sum .dk-stats { gap: 6px; }
