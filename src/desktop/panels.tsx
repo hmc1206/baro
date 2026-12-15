@@ -33,7 +33,8 @@ export function CalendarPanel({ day, onDay, onMsg }: { day: string; onDay: (d: s
     };
     load();
     const un = listen("cal-changed", load);
-    return () => { live = false; un.then(f => f()); };
+    const poll = setInterval(load, 60_000); // 노션 앱에서 지우거나 바꾼 것도 1분 안에
+    return () => { live = false; un.then(f => f()); clearInterval(poll); };
   }, [month]);
   // 일정 막대 우클릭: 작은 메뉴 → "다른 날로 복사"를 고르면 같은 위치에 복사 팝오버 (TimeTree는 읽기 전용이라 비활성)
   const [menu, setMenu] = useState<{ ev: CalEvent; x: number; y: number; copying: boolean } | null>(null);

@@ -27,6 +27,7 @@ fn load_plain() -> Result<crate::config::Config, String> { crate::config::load_p
 pub fn run() {
     crate::vault::init(&data_dir().join("note-cache.json"));
     crate::embed::init(&data_dir().join("embed-cache.bin"));
+    crate::notion::set_change_log(data_dir().join("cal-changes.jsonl")); // 지우거나 바꾸면 앱 화면이 바로 따라오게
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio");
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();

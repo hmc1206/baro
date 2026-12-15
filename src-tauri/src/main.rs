@@ -241,6 +241,13 @@ fn main() {
             embed::init(&data_dir(&h).join("embed-cache.bin"));
             // 창 크기: 화면 종류마다 기억한 크기 (가장자리를 끌어 조절)
             window::init(&data_dir(&h).join("window.json"));
+            // 일정 변경 기록: MCP 서버(다른 프로세스)가 지우거나 바꾸면 2초 안에 모든 창에 "cal-changed"
+            notion::set_change_log(data_dir(&h).join("cal-changes.jsonl"));
+            let hw = h.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                if notion::sync_change_log() { let _ = hw.emit("cal-changed", ()); }
+            });
             if let Some(w) = h.get_webview_window("main") {
                 let _ = w.set_resizable(true);
                 let _ = w.set_min_size(Some(tauri::LogicalSize::new(window::MIN.0, window::BAR_H)));

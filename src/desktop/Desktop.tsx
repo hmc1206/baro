@@ -3,7 +3,7 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { type CalDb, type CalEvent, appUrl, dayList, eventsOn, isTimetree, shiftYmd, timeOf, ymd, paint } from "../app/calendar";
 import { addTodo } from "../commands";
 import { type Ledger, entryOf, wageGuess } from "../app/ledger";
@@ -22,7 +22,7 @@ import { type Area, type Layout, type PanelId, type Rect, PANELS, fit, reserve, 
 const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
 const WEEK = 7;      // 띠에 보이는 날 수 (오늘부터)
 const BACK = 30;     // 밀린 할 일을 찾는 범위
-const REFRESH = 180_000;
+const REFRESH = 60_000; // 노션 앱에서 바꾼 것도 1분 안에 (Baro·MCP에서 바꾼 것은 cal-changed로 바로)
 // 독 버튼: panel이 있으면 바탕화면 패널로 열고, 없으면 런처를 그 기능으로
 const DOCK: { action: string; icon: string; label: string; panel?: PanelId }[] = [
   { action: "baro", icon: "search", label: "검색" },
@@ -154,8 +154,11 @@ export function Desktop() {
     const tick = setInterval(() => setNow(new Date()), 10_000);
     const poll = setInterval(load, REFRESH);
     const un = listen("cal-changed", () => load()); // 런처에서 추가·수정·완료하면 바로
+    // 바탕화면 창은 포커스를 거의 안 받아서, 화면에 다시 보일 때도 새로 읽기
+    const seen = () => { if (document.visibilityState === "visible") load(); };
     window.addEventListener("focus", load);
-    return () => { clearInterval(tick); clearInterval(poll); un.then(f => f()); window.removeEventListener("focus", load); };
+    document.addEventListener("visibilitychange", seen);
+    return () => { clearInterval(tick); clearInterval(poll); un.then(f => f()); window.removeEventListener("focus", load); document.removeEventListener("visibilitychange", seen); };
   }, []);
   // 자정이 지나면 고른 날도 새 오늘로
   const prevToday = useRef(today);
@@ -213,7 +216,7 @@ export function Desktop() {
       await invoke("notion_done", { account: e.account, page: e.id, prop: db.done_prop, done: !e.done });
       setMsg(e.done ? `완료 취소: ${e.title}` : `✓ 완료: ${e.title}`);
     } catch (err) { setMsg(`노션 저장 실패: ${err}`); }
-    load();
+    emit("cal-changed").catch(() => load()); // 이 화면(위 listen에서 다시 읽음)과 달력 패널·런처까지
   };
   // 할 일 화면에서 추가할 날짜·시각: 시작은 늘 오늘부터 (추가하고 나면 다시 오늘). 글에 "내일", "3시"처럼 적으면 글이 먼저
   const [addDate, setAddDate] = useState(day);

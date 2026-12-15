@@ -1,7 +1,7 @@
 // 노션 캘린더 합치기: 계정(통합 토큰)마다 공유된 DB 중 날짜 속성이 있는 DB의 일정을 읽어 하나로 합침
 // 노션 캘린더 앱은 공개 API가 없어서, 노션 API로 같은 DB를 읽고 쓰면 노션 캘린더에도 그대로 보임
 use crate::config::NotionAccount;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Mutex, time::{Duration, Instant}};
 
@@ -12,7 +12,7 @@ const VERSION: &str = "2022-06-28";
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Db { pub id: String, pub name: String, pub account: String, pub title_prop: String, pub date_prop: String, pub done_prop: Option<String> }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Event {
     pub id: String, pub title: String,
     pub start: String, pub end: Option<String>, // "2026-11-28" 또는 "2026-11-28T15:00:00.000+09:00"
@@ -27,6 +27,82 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_el
 pub fn invalidate() { *lock(&EVENTS) = None; }
 // ⌘R 새로고침: 새로 연결한 DB도 보이게 DB 목록까지 다시 읽기
 pub fn invalidate_all() { invalidate(); *lock(&DBS) = None; }
+
+// 방금 바꾼 일정 기억 (2분). 노션 조회는 바꾼 직후 잠깐 예전 값(지운 일정, 바뀌기 전 날짜·완료)을 돌려줄 수 있어서
+// 그동안은 이 기록으로 덮어씀. 같은 기록을 파일(cal-changes.jsonl)에도 남겨서,
+// 다른 프로세스(MCP 서버)에서 지우거나 바꾼 것도 앱이 2초 안에 알고 화면을 새로 그림
+// kind: "upsert"(추가·수정: event 전체) | "done"(완료 체크) | "removed"(휴지통) | "restored"(되살림: 지움 기록만 취소)
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Change {
+    pub id: String, pub at: u64, pub kind: String,
+    #[serde(default)] pub done: Option<bool>,
+    #[serde(default)] pub event: Option<Event>,
+}
+const KEEP_SECS: u64 = 120;
+static CHANGES: Mutex<Vec<Change>> = Mutex::new(Vec::new());
+static CHANGE_LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+fn norm(id: &str) -> String { id.replace('-', "") }
+
+// 앱과 MCP 서버가 같은 파일을 쓰도록 시작할 때 한 번
+pub fn set_change_log(path: std::path::PathBuf) { let _ = CHANGE_LOG.set(path); }
+
+fn read_log() -> Vec<Change> {
+    let Some(p) = CHANGE_LOG.get() else { return vec![] };
+    let t = now_secs();
+    std::fs::read_to_string(p).unwrap_or_default().lines()
+        .filter_map(|l| serde_json::from_str::<Change>(l).ok()).filter(|c| t.saturating_sub(c.at) < KEEP_SECS).collect()
+}
+
+fn record(c: Change) {
+    invalidate();
+    let t = now_secs();
+    {
+        let mut m = lock(&CHANGES);
+        m.retain(|x| t.saturating_sub(x.at) < KEEP_SECS);
+        m.push(c.clone());
+    }
+    let Some(p) = CHANGE_LOG.get() else { return };
+    let mut all = read_log();
+    all.push(c);
+    let body: String = all.iter().filter_map(|x| serde_json::to_string(x).ok()).map(|l| l + "\n").collect();
+    crate::log::warn("일정 변경 기록 쓰기", std::fs::write(p, body));
+}
+
+// 파일에 다른 프로세스가 남긴 새 기록이 있으면 가져옴 (있으면 true → 화면 새로 그리기)
+pub fn sync_change_log() -> bool {
+    let fresh: Vec<Change> = {
+        let m = lock(&CHANGES);
+        read_log().into_iter().filter(|c| !m.contains(c)).collect()
+    };
+    if fresh.is_empty() { return false; }
+    lock(&CHANGES).extend(fresh);
+    invalidate();
+    true
+}
+
+// start~end 결과에 방금 바꾼 것을 덮어씀 (같은 일정은 가장 최근 기록만)
+fn apply_changes(out: &mut Vec<Event>, start: &str, end: &str) {
+    let t = now_secs();
+    let mut list: Vec<Change> = lock(&CHANGES).iter().filter(|c| t.saturating_sub(c.at) < KEEP_SECS).cloned().collect();
+    list.sort_by_key(|c| c.at);
+    let mut last: Vec<Change> = vec![];
+    for c in list { last.retain(|x| norm(&x.id) != norm(&c.id)); last.push(c); }
+    for c in last {
+        let id = norm(&c.id);
+        match c.kind.as_str() {
+            "removed" => out.retain(|e| norm(&e.id) != id),
+            "done" => for e in out.iter_mut().filter(|e| norm(&e.id) == id && e.done.is_some()) { e.done = c.done; },
+            "upsert" => if let Some(ev) = c.event {
+                out.retain(|e| norm(&e.id) != id);
+                if reaches(&ev, start) && ev.start.get(..10).unwrap_or(&ev.start) <= end.get(..10).unwrap_or(end) { out.push(ev); }
+            },
+            _ => {}
+        }
+    }
+    out.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
+}
 
 async fn call(token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
     let mut req = reqwest::Client::new().request(method, format!("{API}{path}"))
@@ -104,10 +180,12 @@ pub async fn databases(accts: &[NotionAccount]) -> (Vec<Db>, Vec<String>) {
     (all, errs)
 }
 
-// start~end(YYYY-MM-DD) 사이 일정. 두 계정 결과를 합쳐 시작 순으로 (1분 캐시)
+// start~end(YYYY-MM-DD) 사이 일정. 두 계정 결과를 합쳐 시작 순으로 (20초 캐시: 여러 패널이 한꺼번에 부를 때만 묶음)
+const CACHE_SECS: u64 = 20;
 pub async fn events(accts: &[NotionAccount], start: &str, end: &str) -> Result<(Vec<Event>, Vec<String>), String> {
     let key = format!("{}|{start}|{end}", accounts_key(accts));
-    if let Some((t, k, e)) = lock(&EVENTS).as_ref() { if *k == key && t.elapsed() < Duration::from_secs(60) { return Ok((e.clone(), vec![])); } }
+    let cached = lock(&EVENTS).as_ref().filter(|(t, k, _)| *k == key && t.elapsed() < Duration::from_secs(CACHE_SECS)).map(|(_, _, e)| e.clone());
+    if let Some(mut e) = cached { apply_changes(&mut e, start, end); return Ok((e, vec![])); }
     let (dbs, mut errs) = databases(accts).await;
     let mut out = vec![];
     // 노션 날짜 필터는 시작일만 비교함 → 지난달에 시작해 이번 달까지 이어지는 일정이 빠지지 않게
@@ -135,6 +213,7 @@ pub async fn events(accts: &[NotionAccount], start: &str, end: &str) -> Result<(
     out.retain(|e| reaches(e, start));
     out.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
     if errs.is_empty() { *lock(&EVENTS) = Some((Instant::now(), key, out.clone())); }
+    apply_changes(&mut out, start, end);
     if out.is_empty() && !errs.is_empty() { return Err(errs.join("\n")); }
     Ok((out, errs))
 }
@@ -172,6 +251,33 @@ fn days_before(d: &str, n: i64) -> String {
 #[cfg(test)]
 mod range_tests {
     use super::*;
+
+    // 방금 지운 일정은 노션이 아직 돌려줘도 빼고, 완료·수정·추가는 기록대로
+    #[test]
+    fn recent_changes_override_stale_results() {
+        let mut e1 = ev("2026-12-13", None); e1.id = "aaaa-1".into(); e1.done = Some(false);
+        let mut e2 = ev("2026-12-14", None); e2.id = "bbbb-2".into(); e2.done = Some(false);
+        let mut e3 = ev("2026-12-15", None); e3.id = "cccc-3".into(); e3.title = "새 일정".into();
+        let mut moved = e2.clone(); moved.start = "2027-03-01".into(); // 범위 밖으로 옮김
+        let t = now_secs();
+        lock(&CHANGES).extend([
+            Change { id: "aaaa1".into(), at: t, kind: "done".into(), done: Some(true), event: None },
+            Change { id: "cccc-3".into(), at: t, kind: "upsert".into(), done: None, event: Some(e3) },
+            Change { id: "bbbb-2".into(), at: t, kind: "upsert".into(), done: None, event: Some(moved) },
+            Change { id: "dddd-4".into(), at: t, kind: "removed".into(), done: None, event: None },
+            Change { id: "eeee-5".into(), at: t - 1, kind: "removed".into(), done: None, event: None },
+            Change { id: "eeee-5".into(), at: t, kind: "restored".into(), done: None, event: None },
+            Change { id: "ffff-6".into(), at: t - KEEP_SECS - 1, kind: "removed".into(), done: None, event: None }, // 오래됨
+        ]);
+        let mut e4 = ev("2026-12-16", None); e4.id = "dddd-4".into();
+        let mut e5 = ev("2026-12-16", None); e5.id = "eeee-5".into();
+        let mut e6 = ev("2026-12-16", None); e6.id = "ffff-6".into();
+        let mut out = vec![e1, e2, e4, e5, e6];
+        apply_changes(&mut out, "2026-12-01", "2026-12-31");
+        let ids: Vec<&str> = out.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["aaaa-1", "cccc-3", "eeee-5", "ffff-6"]);
+        assert_eq!(out[0].done, Some(true));
+    }
     fn ev(start: &str, end: Option<&str>) -> Event {
         Event { id: String::new(), title: String::new(), start: start.into(), end: end.map(Into::into), done: None, url: String::new(),
           account: String::new(), color: String::new(), db: String::new(), db_id: String::new() }
@@ -211,7 +317,8 @@ pub async fn create_page(accts: &[NotionAccount], db: &Db, title: &str, start: &
     });
     if let Some(d) = &db.done_prop { props[d] = json!({ "checkbox": false }); }
     let v = call(token(accts, &db.account)?, reqwest::Method::POST, "/pages", Some(json!({ "parent": { "database_id": db.id }, "properties": props }))).await?;
-    invalidate();
+    let color = accts.iter().find(|a| a.name == db.account).map(|a| a.color.clone()).unwrap_or_default();
+    record_upsert(&v, db, &color);
     Ok(v["id"].as_str().unwrap_or_default().to_string())
 }
 
@@ -234,7 +341,7 @@ pub async fn copy_to(accts: &[NotionAccount], account: &str, page: &str, db: &Db
 
 pub async fn set_done(accts: &[NotionAccount], account: &str, page: &str, prop: &str, done: bool) -> Result<(), String> {
     call(token(accts, account)?, reqwest::Method::PATCH, &format!("/pages/{page}"), Some(json!({ "properties": { prop: { "checkbox": done } } }))).await?;
-    invalidate();
+    record(Change { id: page.into(), at: now_secs(), kind: "done".into(), done: Some(done), event: None });
     Ok(())
 }
 
@@ -244,16 +351,25 @@ pub async fn edit(accts: &[NotionAccount], account: &str, page: &str, db: &Db, t
         db.title_prop.clone(): { "title": [{ "text": { "content": title } }] },
         db.date_prop.clone(): { "date": { "start": start, "end": end } },
     });
-    call(token(accts, account)?, reqwest::Method::PATCH, &format!("/pages/{page}"), Some(json!({ "properties": props }))).await?;
-    invalidate();
+    let v = call(token(accts, account)?, reqwest::Method::PATCH, &format!("/pages/{page}"), Some(json!({ "properties": props }))).await?;
+    let color = accts.iter().find(|a| a.name == account).map(|a| a.color.clone()).unwrap_or_default();
+    record_upsert(&v, db, &color);
     Ok(())
 }
 
 // 삭제 = 노션 휴지통으로 (restore=true면 되살리기)
 pub async fn trash(accts: &[NotionAccount], account: &str, page: &str, restore: bool) -> Result<(), String> {
     call(token(accts, account)?, reqwest::Method::PATCH, &format!("/pages/{page}"), Some(json!({ "archived": !restore }))).await?;
-    invalidate();
+    record(Change { id: page.into(), at: now_secs(), kind: if restore { "restored" } else { "removed" }.into(), done: None, event: None });
     Ok(())
+}
+
+// 추가·수정 응답(페이지 전체)을 일정으로 바꿔 기억. 읽을 수 없으면 캐시만 비움
+fn record_upsert(page: &Value, db: &Db, color: &str) {
+    match parse_page(page, db, color) {
+        Some(ev) => record(Change { id: ev.id.clone(), at: now_secs(), kind: "upsert".into(), done: None, event: Some(ev) }),
+        None => invalidate(),
+    }
 }
 
 // 화면에서 DB id로 DB 정보 찾기
