@@ -214,6 +214,7 @@ fn deep_link_target(url: &str) -> Option<String> {
     let (kind, name) = rest.split_once('/')?;
     match kind {
         "screen" if ["home", "todo", "study"].contains(&name) => Some(format!("screen:{name}")),
+        "screen" if name == "ledger" => Some("ledger".to_string()),
         "panel" if ["calendar", "clipboard", "memo", "files", "window", "notes", "graph", "ai"].contains(&name) => Some(name.to_string()),
         _ => None,
     }
