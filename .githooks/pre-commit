@@ -1,0 +1,5 @@
+#!/bin/sh
+# 커밋 전: 스테이징한 파일에 TS가 있으면 타입 검사 (몇 초). 급할 때만 git commit --no-verify
+git diff --cached --name-only --diff-filter=ACMR | grep -qE '\.(ts|tsx)$' || exit 0
+if [ ! -d node_modules ]; then echo "pre-commit: node_modules 없음 (worktree?) — 타입 검사 건너뜀, CI가 검사"; exit 0; fi
+npx --no-install tsc --noEmit || { echo "pre-commit: tsc 실패 — 타입 오류를 고친 뒤 다시 커밋하세요"; exit 1; }

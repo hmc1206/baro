@@ -1,0 +1,19 @@
+#!/bin/sh
+# push 전: 올리는 커밋이 바꾼 쪽만 테스트 (화면 코드 → npm test, src-tauri → cargo test). 급할 때만 git push --no-verify
+zero=0000000000000000000000000000000000000000
+files=""
+while read -r _ local_sha _ remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue          # 원격 브랜치 삭제
+  if [ "$remote_sha" = "$zero" ]; then base=$(git merge-base "$local_sha" origin/main 2>/dev/null); else base=$remote_sha; fi
+  files="$files
+$(git diff --name-only "${base:-$local_sha}" "$local_sha" 2>/dev/null)"
+done
+if echo "$files" | grep -qE '^(src|tests)/|^package(-lock)?\.json$'; then
+  if [ -d node_modules ]; then
+    npm test --silent >/dev/null 2>&1 || { echo "pre-push: npm test 실패 — npm test로 확인하세요"; exit 1; }
+  else echo "pre-push: node_modules 없음 — npm test 건너뜀, CI가 검사"; fi
+fi
+if echo "$files" | grep -q '^src-tauri/'; then
+  (cd src-tauri && cargo test -q >/dev/null 2>&1) || { echo "pre-push: cargo test 실패 — cd src-tauri && cargo test로 확인하세요"; exit 1; }
+fi
+exit 0

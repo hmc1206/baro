@@ -108,3 +108,11 @@ cp -R src-tauri/target/release/bundle/macos/Baro.app /Applications/
 npx tsc --noEmit
 cd src-tauri && cargo test
 ```
+
+### Git 훅
+
+clone(또는 worktree)마다 한 번 연결하면 커밋 전 타입 검사(`.githooks/pre-commit`), push 전 `npm test`·`cargo test`(`.githooks/pre-push`)가 자동으로 돕니다. 급할 때만 `--no-verify`로 건너뜁니다.
+
+```bash
+git config core.hooksPath .githooks
+```
