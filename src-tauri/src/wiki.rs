@@ -12,7 +12,9 @@ pub struct Note {
 
 #[derive(Serialize)]
 // reviews: 커리큘럼 허브일 때 폴더 안 노트의 [이름, 머리말 next_review] (날짜가 있는 노트만)
-pub struct Notes { pub notes: Vec<Note>, pub chapters: Vec<Note>, pub reviews: Vec<[String; 2]> }
+// skipped: 커리큘럼 폴더 바로 아래의 허브처럼 보이지만 형식이 안 맞아 빠진 노트 [파일, 빠진 것]
+// missing: 허브 개념 링크 중 Vault에 노트 파일이 없는 것 [허브 파일, 링크 이름]
+pub struct Notes { pub notes: Vec<Note>, pub chapters: Vec<Note>, pub reviews: Vec<[String; 2]>, pub skipped: Vec<[String; 2]>, pub missing: Vec<[String; 2]> }
 
 // 하위 폴더까지 .md 읽기 (vault.rs 캐시: 바뀐 파일만 다시 읽음)
 fn read_md(dir: &Path) -> Vec<Note> {
@@ -34,14 +36,21 @@ pub fn load(dir: &str, kind: &str, vault: &str) -> Result<Notes, String> {
     }
     let mut notes = read_md(d);
     let mut chapters = if kind == "commands" { d.parent().map(read_md).unwrap_or_default() } else { vec![] };
-    let mut reviews = vec![];
+    let (mut reviews, mut skipped, mut missing) = (vec![], vec![], vec![]);
     if kind == "curriculum" && notes.iter().any(|n| is_hub(&n.text)) {
         reviews = notes.iter().filter_map(|n| next_review(&n.text).map(|d| [note_name(&n.file).nfc().collect(), d])).collect();
+        skipped = notes.iter().filter(|n| n.folder.is_empty() && !is_hub(&n.text) && looks_like_hub(&n.file, &n.text))
+            .map(|n| [n.file.clone(), hub_problem(&n.text)]).collect();
         notes.retain(|n| is_hub(&n.text));
         let want: Vec<String> = notes.iter().flat_map(|n| stage_links(&n.text)).collect();
         chapters = named(dir, vault, &want);
+        let root = Path::new(if vault.is_empty() { dir } else { vault });
+        let have: std::collections::HashSet<String> = crate::vault::scan(root).iter().map(|e| note_name(&e.path).to_string()).collect();
+        for n in &notes {
+            for l in concept_links(&n.text) { if !have.contains(&l) { missing.push([n.file.clone(), l]); } }
+        }
     }
-    Ok(Notes { notes, chapters, reviews })
+    Ok(Notes { notes, chapters, reviews, skipped, missing })
 }
 
 // 이름(파일 이름에서 .md 뺀 것)으로 Vault에서 노트 찾기. 같은 이름이면 dir 안의 노트 먼저, 이름마다 하나
@@ -72,6 +81,39 @@ fn is_hub(text: &str) -> bool {
     let typed = text.strip_prefix("---\n").is_some_and(|rest| rest.split("\n---").next().unwrap_or("").lines()
         .any(|l| matches!(l.trim(), "type: curriculum-hub" | "type: \"curriculum-hub\"" | "type: 'curriculum-hub'")));
     typed || (text.lines().any(|l| l.starts_with("## 단계별 학습")) && text.lines().any(|l| l.starts_with("**단계 상태**:")))
+}
+
+fn fm_type(text: &str) -> String {
+    text.strip_prefix("---\n").and_then(|r| r.split("\n---").next()).and_then(|h| h.lines().find_map(|l| l.strip_prefix("type:")))
+        .map(|v| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string()).unwrap_or_default()
+}
+
+// 허브가 되려던 노트: 파일 이름이 "-Curriculum"으로 끝나거나 머리말 type에 hub·curriculum이 들어간 것
+fn looks_like_hub(file: &str, text: &str) -> bool {
+    let ty = fm_type(text).to_lowercase();
+    note_name(file).to_lowercase().ends_with("curriculum") || ty.contains("hub") || ty.contains("curriculum")
+}
+
+// 허브로 읽으려면 빠진 것들
+fn hub_problem(text: &str) -> String {
+    let mut miss = vec![];
+    if fm_type(text) != "curriculum-hub" { miss.push("머리말 type: curriculum-hub"); }
+    if !text.lines().any(|l| l.starts_with("## 단계별 학습")) { miss.push("\"## 단계별 학습\" 칸"); }
+    if !text.lines().any(|l| l.starts_with("**단계 상태**:")) { miss.push("\"**단계 상태**:\" 줄"); }
+    format!("빠진 것: {}", miss.join(", "))
+}
+
+// 허브 개념 체크박스 "- [ ] [[이름|…]]"의 링크 이름들 (코드 블록 밖)
+fn concept_links(text: &str) -> Vec<String> {
+    let mut fence = false;
+    text.lines().filter_map(|l| {
+        let t = l.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") { fence = !fence; return None; }
+        if fence { return None; }
+        let rest = t.strip_prefix("- [ ] [[").or_else(|| t.strip_prefix("- [x] [[")).or_else(|| t.strip_prefix("- [X] [["))?;
+        let e = rest.find(['|', ']', '#'])?;
+        Some(rest[..e].trim().nfc().collect())
+    }).collect()
 }
 
 // 허브의 "**단계 상태**: … 단계 노트: [[이름|…]]" 줄에서 단계 노트 이름들
@@ -663,6 +705,7 @@ mod tests {
         let hub = "---\ntype: curriculum-hub\nfield: frontend\n---\n# FE\n\n| 단계 | 상태 |\n|---|---|\n| [[#P01 웹\\|P01 웹]] | 학습 전 |\n\n## 단계별 학습\n\n### P01 웹\n\n**단계 상태**: 학습 전 · 약 18시간 · 단계 노트: [[P01-web|열기]]\n\n- [ ] [[a]] · 필수 · 학습 전\n\n### 1단계 보안\n\n**단계 상태**: 학습 전 (메모) · 단계 노트: [[01-sec|열기]]\n";
         std::fs::write(cur.join("FE-Curriculum.md"), hub).unwrap();
         std::fs::write(cur.join("Master.md"), "---\ntype: master-roadmap\n---\n# M").unwrap();
+        std::fs::write(cur.join("Eco-Curriculum.md"), "---\ntype: hub\n---\n# 경제\n\n## 단계와 개념\n\n### P01\n\n- 단계 상태: 학습 전\n").unwrap();
         std::fs::write(cur.join("Frontend/P01-web.md"), "# P01").unwrap();
         std::fs::write(v.join("Sec/01-sec.md"), "# 1단계").unwrap();
         let (d, vs) = (cur.to_string_lossy().into_owned(), v.to_string_lossy().into_owned());
@@ -672,6 +715,11 @@ mod tests {
         let mut ch: Vec<&str> = n.chapters.iter().map(|c| super::note_name(&c.file)).collect();
         ch.sort();
         assert_eq!(ch, ["01-sec", "P01-web"]);
+        // 형식이 안 맞는 허브 후보는 skipped로 (로드맵 같은 일반 노트는 빼고), 노트 파일이 없는 개념 링크는 missing으로
+        assert_eq!(n.skipped.len(), 1);
+        assert!(n.skipped[0][0].ends_with("Eco-Curriculum.md"));
+        assert_eq!(n.skipped[0][1], "빠진 것: 머리말 type: curriculum-hub, \"## 단계별 학습\" 칸, \"**단계 상태**:\" 줄");
+        assert_eq!(n.missing.iter().map(|m| m[1].as_str()).collect::<Vec<_>>(), ["a"]);
         let f = cur.join("FE-Curriculum.md").to_string_lossy().into_owned();
         super::set_stage_status(&d, &f, "P01 웹", "학습 중").unwrap();
         super::set_stage_status(&d, &f, "1단계 보안", "완료").unwrap();

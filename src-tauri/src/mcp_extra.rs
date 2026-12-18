@@ -57,10 +57,15 @@ struct Concept { name: String, stage: String, status: String, prereq: Vec<String
 
 const FIELDS: &[(&str, usize, &str)] = &[("frontend", 0, "프론트엔드"), ("backend", 1, "백엔드"), ("cs", 2, "CS"), ("security", 3, "보안"), ("ai", 4, "AI")];
 
+// 화면 notes.ts의 hubField와 같은 규칙: 알려진 field 이름 → 머리말 title("경제 커리큘럼" → "경제") → None(파일 이름). 순서는 order가 먼저
 fn field_of(text: &str) -> Option<(usize, String)> {
     let fm = text.strip_prefix("---\n")?.split("\n---").next()?;
-    let v = fm.lines().find_map(|l| l.strip_prefix("field:"))?.trim().trim_matches('"').to_string();
-    FIELDS.iter().find(|f| f.0 == v).map(|f| (f.1, f.2.to_string())).or(Some((9, v)))
+    let get = |k: &str| fm.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string());
+    let known = get("field:").and_then(|v| FIELDS.iter().find(|f| f.0 == v));
+    let title = get("title:").map(|t| t.trim_end_matches("커리큘럼").trim().to_string()).filter(|t| !t.is_empty());
+    let name = known.map(|f| f.2.to_string()).or(title)?;
+    let order = get("order:").and_then(|o| o.parse().ok()).or(known.map(|f| f.1)).unwrap_or(9);
+    Some((order, name))
 }
 
 fn concepts(text: &str) -> Vec<Concept> {
@@ -103,7 +108,10 @@ pub fn next_study(dir: &str) -> Result<String, String> {
         if p.extension().and_then(|x| x.to_str()) != Some("md") || p.file_name().and_then(|x| x.to_str()).is_some_and(|n| n.starts_with("._")) { continue; }
         let Ok(text) = std::fs::read_to_string(&p) else { continue };
         if !is_hub(&text) { continue; }
-        let (rank, field) = field_of(&text).unwrap_or((9, p.file_stem().unwrap_or_default().to_string_lossy().into_owned()));
+        let (rank, field) = field_of(&text).unwrap_or_else(|| {
+            let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            (9, stem.strip_suffix("-Curriculum").filter(|s| !s.is_empty()).unwrap_or(&stem).to_string())
+        });
         hubs.push((rank, field, text));
     }
     hubs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));

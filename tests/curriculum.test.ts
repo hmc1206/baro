@@ -1,7 +1,7 @@
 // 커리큘럼 허브 해석·다음 할 일·개념 검색·공부 카드 테스트 (npm test)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hubStages, conceptsOf, nextUp, conceptHits, studyCard, criteriaOf, criterionHints, callouts, expectations, questionsOf, evidencePlan, addDays, byStage, type Doc, type Criterion } from "../src/notes.ts";
+import { hubStages, hubField, warningsOf, conceptsOf, nextUp, conceptHits, studyCard, criteriaOf, criterionHints, callouts, expectations, questionsOf, evidencePlan, addDays, byStage, type Doc, type Criterion } from "../src/notes.ts";
 
 const fe = `---
 type: curriculum-hub
@@ -229,4 +229,21 @@ test("reviewGap·setConceptState·applyConcept: 복습 간격과 허브 줄 상�
   const again = set(done, cs(done)[0], { status: "학습 중" });
   assert.match(again.body, /^- \[ \] .* · 필수 · 학습 중\n/); assert.equal(cs(again)[1].status, "학습 전");
   assert.equal(cs(again)[0].hubText, "[[A1|개념 1]] · 필수 · 학습 중");
+});
+
+test("새 분야 허브: 이름은 머리말 title·파일 이름, 순서는 order (코드에 분야를 안 넣어도 됨)", () => {
+  assert.deepEqual(hubField("/v/Economics-Curriculum.md", { field: "economics", title: "경제 커리큘럼", order: 5 }), [5, "경제"]);
+  assert.deepEqual(hubField("/v/Economics-Curriculum.md", { field: "economics" }), [9, "Economics"]);
+  assert.deepEqual(hubField("/v/FE.md", { field: "frontend", title: "아무 제목" }), [0, "프론트엔드"]);
+  const eco = "---\ntype: curriculum-hub\ntitle: 경제 커리큘럼\norder: 5\n---\n# 경제\n\n## 단계별 학습\n\n### PHASE 01\n\n**단계 상태**: 학습 전 · 25시간\n\n### PHASE 02\n\n- 단계 상태: 학습 전\n";
+  const hubs = [{ file: "/v/Economics-Curriculum.md", folder: "", text: eco }, { file: "/v/AI.md", folder: "", text: "---\ntype: curriculum-hub\nfield: ai\n---\n# AI\n" }];
+  const s = hubStages([...hubs, { file: "/v/Sec.md", folder: "", text: sec }], [], new Map()).sort(byStage);
+  assert.deepEqual([...new Set(s.map(d => d.category))], ["보안", "경제"]);
+  const w = warningsOf({ notes: [], chapters: [], skipped: [["/v/Bad-Curriculum.md", "빠진 것: 머리말 type: curriculum-hub"]], missing: [["/v/Economics-Curriculum.md", "01-01 없음"]] }, hubs, s);
+  assert.deepEqual(w, [
+    "Bad-Curriculum: 커리큘럼 허브로 읽지 못했어요 (빠진 것: 머리말 type: curriculum-hub)",
+    "Economics-Curriculum: \"**단계 상태**:\" 줄이 없는 단계 1개",
+    "Economics-Curriculum: 노트 파일을 찾지 못한 개념 1개 (01-01 없음)",
+    "AI: \"## 단계별 학습\" 아래 \"### 단계\"가 없어요",
+  ]);
 });

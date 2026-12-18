@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import { invoke } from "@tauri-apps/api/core";
 import { getConfig, loadConfig } from "../commands";
-import { byStage, conceptDocs, conceptsOf, loadDocs, localDate, nextUp, reviewGap, addDays, type Concept, type Doc, type NoteSearch } from "../notes";
+import { byStage, conceptDocs, conceptsOf, hubWarnings, loadDocs, localDate, nextUp, reviewGap, addDays, type Concept, type Doc, type NoteSearch } from "../notes";
 import { applyConcept, fieldProgress, isDoing, isDone, type Field, type Next } from "./curriculumData";
 
 export { fieldProgress };
@@ -14,7 +14,7 @@ const STATES = ["학습 전", "학습 중", "복습 필요", "완료"];
 
 // 아래 카드에 보여 줄 개념: 어느 커리큘럼·단계의 어느 개념인지 + 읽어 온 개념 노트
 type Focus = { search: NoteSearch; stage: Doc; c: Concept; doc?: Doc; loading: boolean; error?: string };
-type Data = { fields: Field[]; next: Next[]; loaded: boolean; error: string | null; fresh?: boolean }; // fresh: 이번에 새로 읽은 것 (아니면 지난번 결과)
+type Data = { fields: Field[]; next: Next[]; loaded: boolean; error: string | null; fresh?: boolean; warn?: string[] }; // fresh: 이번에 새로 읽은 것 (아니면 지난번 결과)
 
 // 지난번 결과를 저장해 두고 화면을 열면 먼저 보여 줌 (외장 디스크 첫 읽기가 15~30초라서). 단계의 reviews는 Map이라 따로 변환
 const SNAP_KEY = "baro.desktop.study.snap";
@@ -37,7 +37,7 @@ async function load(): Promise<Omit<Data, "loaded">> {
   const cfg = getConfig().note_searches.length ? getConfig() : await loadConfig();
   const searches = cfg.note_searches.filter(s => s.kind === "curriculum");
   if (!searches.length) return { fields: [], next: [], error: "config.json에 커리큘럼(kind: curriculum) 노트 검색이 없어요" };
-  const fields: Field[] = [], next: Next[] = [], errs: string[] = [];
+  const fields: Field[] = [], next: Next[] = [], errs: string[] = [], warn: string[] = [];
   for (const search of searches) {
     try {
       const docs = await loadDocs(search);
@@ -46,9 +46,10 @@ async function load(): Promise<Omit<Data, "loaded">> {
       for (const [name, stages] of byField)
         fields.push({ key: `${search.id}:${name}`, search, name, stages: [...stages].sort(byStage), hub: stages[0].file, ...fieldProgress(stages) });
       next.push(...nextUp(docs).map(d => ({ field: `${search.id}:${d.category || search.name}`, search, d })));
+      warn.push(...hubWarnings.get(search.id) ?? []);
     } catch (e) { errs.push(`${search.name}: ${e}`); }
   }
-  return { fields, next, error: errs.length ? errs.join("\n") : null };
+  return { fields, next, error: errs.length ? errs.join("\n") : null, warn };
 }
 
 // onReload: "새로 읽기" 버튼을 누르면 바탕 그래프도 다시 읽게 (창이 다시 보일 때는 커리큘럼만)
@@ -197,6 +198,7 @@ export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
           })}
         </ul> : empty("커리큘럼이 없어요")}
         {data.error && <p className="dk-cu-err">{data.error}</p>}
+        {data.warn?.length ? <ul className="dk-cu-warn" title="커리큘럼/90_템플릿/허브 템플릿 형식을 참고하세요">{data.warn.map(w => <li key={w}>{w}</li>)}</ul> : null}
       </section>
       <div className="dk-cu-side">
         <section className="dk-glass">

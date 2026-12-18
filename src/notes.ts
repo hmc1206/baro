@@ -163,12 +163,21 @@ function firstLine(body: string) {
 // 커리큘럼 허브(머리말 type: curriculum-hub): "## 단계별 학습" 아래 "### 단계"가 단계 하나.
 // 상태는 "**단계 상태**: 학습 전 · 약 18시간 · 단계 노트: [[이름|…]]" 줄. 분야 순서: 프론트엔드 → 백엔드 → CS → 보안 → AI
 const FIELDS: Record<string, [number, string]> = { frontend: [0, "프론트엔드"], backend: [1, "백엔드"], cs: [2, "CS"], security: [3, "보안"], ai: [4, "AI"] };
+// 분야 이름: 알려진 field면 그 이름, 아니면 머리말 title("경제 커리큘럼" → "경제"), 없으면 파일 이름("Economics-Curriculum" → "Economics").
+// 순서: 머리말 order(숫자), 없으면 알려진 field 순서, 그것도 없으면 맨 뒤(9)
+export function hubField(file: string, data: Record<string, unknown>): [number, string] {
+  const known = FIELDS[String(data.field)];
+  const title = typeof data.title === "string" ? data.title.replace(/\s*커리큘럼$/, "").trim() : "";
+  const name = known?.[1] ?? (title || baseName(file).replace(/[-_ ]?curriculum$/i, "") || baseName(file));
+  const order = data.order === undefined || data.order === "" ? NaN : Number(data.order);
+  return [Number.isFinite(order) ? order : known?.[0] ?? 9, name];
+}
 export function hubStages(hubs: Note[], stageNotes: Note[], chapters: Map<string, string>, reviews = new Map<string, string>()): Doc[] {
   const byName = new Map(stageNotes.map(n => [baseName(n.file), n]));
   const out: Doc[] = [];
   for (const h of hubs) {
     const { data, body } = frontmatter(h.text);
-    const [rank, field] = FIELDS[String(data.field)] ?? [9, baseName(h.file)];
+    const [rank, field] = hubField(h.file, data);
     const lines = body.split("\n");
     const start = lines.findIndex(l => /^##\s+단계별 학습/.test(l));
     if (start < 0) continue;
@@ -204,12 +213,32 @@ export function hubStages(hubs: Note[], stageNotes: Note[], chapters: Map<string
 // 커리큘럼 순서: 허브 단계는 분야·단계 순서, 단계 노트는 파일 이름 순서
 export const byStage = (a: Doc, b: Doc) => (a.order ?? 0) - (b.order ?? 0) || a.file.localeCompare(b.file, undefined, { numeric: true });
 
+// 커리큘럼 형식 경고 (검색 id별, 마지막 loadDocs 결과): 허브로 못 읽은 노트, 단계가 없는 허브, 상태 줄이 없는 단계, 파일이 없는 개념 링크
+export const hubWarnings = new Map<string, string[]>();
+type Loaded = { notes: Note[]; chapters: Note[]; reviews?: [string, string][]; skipped?: [string, string][]; missing?: [string, string][] };
+export function warningsOf(w: Loaded, hubs: Note[], docs: Doc[]): string[] {
+  const out = (w.skipped ?? []).map(([f, why]) => `${baseName(f)}: 커리큘럼 허브로 읽지 못했어요 (${why})`);
+  for (const h of hubs) {
+    const mine = docs.filter(d => d.file === h.file), name = baseName(h.file);
+    if (!mine.length) out.push(`${name}: "## 단계별 학습" 아래 "### 단계"가 없어요`);
+    const bare = mine.filter(d => !d.summary).length;
+    if (bare) out.push(`${name}: "**단계 상태**:" 줄이 없는 단계 ${bare}개`);
+    const miss = (w.missing ?? []).filter(([f]) => f === h.file).map(([, l]) => l);
+    if (miss.length) out.push(`${name}: 노트 파일을 찾지 못한 개념 ${miss.length}개 (${miss.slice(0, 3).join(", ")}${miss.length > 3 ? " …" : ""})`);
+  }
+  return out;
+}
+
 export async function loadDocs(search: NoteSearch): Promise<Doc[]> {
-  const w = await invoke<{ notes: Note[]; chapters: Note[]; reviews?: [string, string][] }>("notes_load", { id: search.id });
+  const w = await invoke<Loaded>("notes_load", { id: search.id });
   const chapters = new Map([...w.chapters, ...w.notes].map(c => [baseName(c.file), c.text]));
   const isHub = (t: string) => frontmatter(t).data.type === "curriculum-hub" || (/^## 단계별 학습/m.test(t) && /^\*\*단계 상태\*\*:/m.test(t));
   const hubs = search.kind === "curriculum" ? w.notes.filter(n => isHub(n.text)) : [];
-  if (hubs.length) return hubStages(hubs, w.chapters, chapters, new Map(w.reviews ?? []));
+  if (hubs.length) {
+    const docs = hubStages(hubs, w.chapters, chapters, new Map(w.reviews ?? []));
+    hubWarnings.set(search.id, warningsOf(w, hubs, docs));
+    return docs;
+  }
   // 커리큘럼: 첨부 목록 같은 목록 노트(type: index)는 단계가 아님
   const notes = search.kind === "curriculum" ? w.notes.filter(n => frontmatter(n.text).data.type !== "index") : w.notes;
   return notes.map(n => {
