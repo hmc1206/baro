@@ -16,6 +16,7 @@ import { Panel } from "./Panel";
 import { TodoBoard } from "./TodoBoard";
 import { AttChips, useTodoFiles } from "./TodoFiles";
 import { CurriculumBoard } from "./CurriculumBoard";
+import { WordCard } from "./WordCard";
 import { AiPanel, CalendarPanel, ClipPanel, FilesPanel, MemoPanel, NotesPanel, WindowPanel } from "./panels";
 import { type Area, type Layout, type PanelId, type Rect, PANELS, fit, reserve, restore, settle } from "./layout";
 
@@ -391,6 +392,7 @@ export function Desktop() {
             onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} />
           <button className="dk-btn" onClick={() => go("todo")}>{rel} 계획 보기 →</button>
         </section>
+        <WordCard onMsg={setMsg} />
         {/* 다가오는 일: 고른 날 다음 7일 안의 안 한 일 (누르면 그날로) */}
         {ready && upcoming.length > 0 && <section className="dk-homelist dk-glass">
           <div className="dk-box-k"><b>다가오는 일</b><em>{upcoming.length}</em></div>

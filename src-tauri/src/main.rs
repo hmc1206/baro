@@ -91,6 +91,25 @@ async fn open_vocab(app: AppHandle) -> Result<(), String> {
     vocab::open(&v)
 }
 
+fn vault_of(app: &AppHandle) -> Result<PathBuf, String> {
+    let c = config::load(&config_file(app))?;
+    let v = PathBuf::from(&c.vault_dir);
+    if v.is_dir() { Ok(v) } else { Err(format!("Vault를 읽을 수 없어요. 외장 디스크 연결을 확인하세요: {}", c.vault_dir)) }
+}
+
+// 바탕화면 홈 '오늘의 단어' 카드
+#[tauri::command]
+async fn vocab_due(app: AppHandle) -> Result<serde_json::Value, String> {
+    let v = vault_of(&app)?;
+    tauri::async_runtime::spawn_blocking(move || vocab::due(&v)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn vocab_grade(app: AppHandle, word: String, result: String) -> Result<serde_json::Value, String> {
+    let v = vault_of(&app)?;
+    tauri::async_runtime::spawn_blocking(move || vocab::grade(&v, &word, &result)).await.map_err(|e| e.to_string())?
+}
+
 // 단축키 기능 중 바탕화면 패널로 여는 것 (달력은 런처 화면. 노트 검색은 일반 노트·명령어·스니펫만. 커리큘럼·비밀번호·글쓰기는 런처 화면 그대로)
 fn panel_for(app: &AppHandle, action: &str) -> Option<String> {
     match action {
@@ -308,7 +327,7 @@ fn main() {
             let app = w.app_handle();
             if *app.state::<AppState>().suspended.lock().unwrap_or_else(std::sync::PoisonError::into_inner) { register_hotkeys(app); }
         })
-        .invoke_handler(tauri::generate_handler![open_vocab, cmd_window::log_error, cmd_launch::search, cmd_launch::apps, cmd_launch::icon, cmd_launch::launch, cmd_launch::open_path, cmd_launch::reveal,
+        .invoke_handler(tauri::generate_handler![open_vocab, vocab_due, vocab_grade, cmd_window::log_error, cmd_launch::search, cmd_launch::apps, cmd_launch::icon, cmd_launch::launch, cmd_launch::open_path, cmd_launch::reveal,
             todo_files::todo_files, todo_files::todo_file_add, todo_files::todo_file_remove, ledger::ledger_all, ledger::ledger_set, ledger::ledger_wage, ledger::ledger_sync, ledger::ledger_add_many, ledger::ledger_wage_title,
             cmd_launch::files_wide, cmd_launch::files_recent, cmd_launch::file_preview, cmd_launch::file_stats, cmd_launch::open_url, cmd_launch::hide, cmd_launch::files,
             cmd_config::get_config, cmd_launch::open_config, cmd_launch::system_cmd, cmd_launch::paste, cmd_launch::window_layout, cmd_ai::ask_ai,
