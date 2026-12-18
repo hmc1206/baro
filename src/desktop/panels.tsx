@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type CalEvent, isTimetree, monthCells, paint, shiftMonth, ymd } from "../app/calendar";
 import { MonthGrid } from "../app/MonthGrid";
-import { CopyPopover } from "./TodoCopy";
+import { CopyPopover, MovePopover } from "./TodoCopy";
 import { shortDir } from "../app/filekinds";
 import { getConfig, panelCommands } from "../commands";
 import { NoteGraph } from "../graph";
@@ -53,10 +53,10 @@ export function CalendarPanel({ day, onDay, onMsg }: { day: string; onDay: (d: s
     return () => { live = false; un.then(f => f()); clearInterval(poll); };
   }, [month]);
   // 일정 막대 우클릭: 작은 메뉴 → "다른 날로 복사"를 고르면 같은 위치에 복사 팝오버 (TimeTree는 읽기 전용이라 비활성)
-  const [menu, setMenu] = useState<{ ev: CalEvent; x: number; y: number; copying: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ ev: CalEvent; x: number; y: number; copying: boolean; moving?: boolean } | null>(null);
   const menuEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!menu || menu.copying) return;
+    if (!menu || menu.copying || menu.moving) return;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setMenu(null); } };
     const down = (e: PointerEvent) => { if (!menuEl.current?.contains(e.target as Node)) setMenu(null); };
     window.addEventListener("keydown", key, true);
@@ -67,11 +67,14 @@ export function CalendarPanel({ day, onDay, onMsg }: { day: string; onDay: (d: s
     <MonthGrid month={month} events={events} loading={loading} marked={day} onCell={onDay} onPick={e => onDay(e.start.slice(0, 10))}
       onEventMenu={(ev, x, y) => setMenu({ ev, x, y, copying: false })} extra={<MorningChip onMsg={onMsg} />}
       onMove={n => setMonth(n === 0 ? ymd(new Date()).slice(0, 8) + "01" : shiftMonth(month, n))} />
-    {menu && !menu.copying && createPortal(
-      <div ref={menuEl} className="dk-copy-menu" style={{ left: Math.min(menu.x, window.innerWidth - 170), top: Math.min(menu.y, window.innerHeight - 50) }} onContextMenu={e => e.preventDefault()}>
+    {menu && !menu.copying && !menu.moving && createPortal(
+      <div ref={menuEl} className="dk-copy-menu" style={{ left: Math.min(menu.x, window.innerWidth - 170), top: Math.min(menu.y, window.innerHeight - 90) }} onContextMenu={e => e.preventDefault()}>
         <button disabled={isTimetree(menu.ev)} title={isTimetree(menu.ev) ? "TimeTree 일정은 복사할 수 없어요" : undefined}
           onClick={() => setMenu({ ...menu, copying: true })}>다른 날로 복사</button>
+        <button disabled={isTimetree(menu.ev)} title={isTimetree(menu.ev) ? "TimeTree 일정은 바꿀 수 없어요" : undefined}
+          onClick={() => setMenu({ ...menu, moving: true })}>날짜·시각 바꾸기</button>
       </div>, document.body)}
+    {menu?.moving && <MovePopover ev={menu.ev} anchor={{ left: menu.x, right: menu.x, top: menu.y, bottom: menu.y }} onMsg={onMsg} onDone={onDay} onClose={() => setMenu(null)} />}
     {menu?.copying && <CopyPopover ev={menu.ev} today={ymd(new Date())} anchor={{ left: menu.x, right: menu.x, top: menu.y, bottom: menu.y }} onMsg={onMsg} onDone={onDay} onClose={() => setMenu(null)} />}
   </>;
 }

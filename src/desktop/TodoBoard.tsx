@@ -60,6 +60,7 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
           <div className="dk-next-acts">
             {canDone(cur) && <button className="dk-btn primary" onClick={() => toggleDone(cur)}>{cur.done ? "완료 취소" : "완료 →"}</button>}
             <button className="dk-btn" onClick={() => openNotion(cur)}>{isTimetree(cur) ? "TimeTree에서 열기" : "노션에서 열기"}</button>
+            {!isTimetree(cur) && <TodoCopy ev={cur} today={today} onMsg={onMsg} onDone={setDay} move />}
             {!isTimetree(cur) && <TodoCopy ev={cur} today={today} onMsg={onMsg} onDone={setDay} />}
             {list.length > 1 && <button className="dk-link" onClick={() => setAt((pos + 1) % list.length)}>나중에</button>}
           </div>
@@ -109,6 +110,7 @@ export function TodoBoard({ list, pos, setAt, cur, today, rel, dayName, left, la
               <span className="dk-lt">{e.title}</span>
               {!!files.map[e.id]?.length && <span className="dk-att-n" title={`연결된 파일 ${files.map[e.id].length}개`}>📎{files.map[e.id].length}</span>}
               <span className="dk-lm">{e.account} · {e.db}</span>
+              {!isTimetree(e) && <TodoCopy ev={e} today={today} onMsg={onMsg} onDone={setDay} small move />}
               {!isTimetree(e) && <TodoCopy ev={e} today={today} onMsg={onMsg} onDone={setDay} small />}
               <button className="dk-mini" onClick={ev => { ev.stopPropagation(); openNotion(e); }}>열기</button>
               <button className="dk-check" disabled={!canDone(e)} title={e.done ? "완료 취소" : "완료"} onClick={ev => { ev.stopPropagation(); toggleDone(e); }}>{e.done ? "✓" : ""}</button>
