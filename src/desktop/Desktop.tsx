@@ -104,7 +104,7 @@ export function Desktop() {
   // 노트 패널을 어떤 노트 검색(또는 전체 그래프)으로 열지. 단축키·런처 검색에서 정해 줌
   const [notesAt, setNotesAt] = useState({ id: "__vault", graph: false, n: 0 });
   const openPanel = (p: string) => {
-    // "screen:home|todo|study": 바탕화면 화면 전환
+    // "screen:home|todo|study": 바탕화면 화면 전환 (헤이 맥 "바로 커리큘럼 열어줘" → baro://screen/study)
     if (p.startsWith("screen:")) { const v = p.slice(7); if (v === "home" || v === "todo" || v === "study") go(v); return; }
     const id = (p.startsWith("notes") || p === "graph" ? "notes" : p) as PanelId;
     if (!PANELS.includes(id)) return;
