@@ -1,17 +1,18 @@
 // 캘린더 화면 오른쪽: 한 달 달력에 모든 계정의 일정·할 일을 칸마다 (계정 색, 완료는 줄 긋기)
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { type CalEvent, lanesFor, monthCells, timeOf, weekBars, ymd } from "./calendar";
 
 const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
 
 // range·onDay: 할 일 날짜를 고르는 중이면 그 기간을 칠하고, 칸을 누르면 그 날짜로
 // marked·onCell: 바탕화면 달력 패널 — 고른 날을 칠하고, 칸을 누르면 그 날 (일정 막대도 그대로 누를 수 있음)
-export function MonthGrid({ month, events, selected, loading, onMove, onPick, range, onDay, marked, onCell, onEventMenu }: {
+export function MonthGrid({ month, events, selected, loading, onMove, onPick, range, onDay, marked, onCell, onEventMenu, extra }: {
   month: string; events: CalEvent[]; selected?: string; loading: boolean;
   onMove: (n: number) => void; onPick: (e: CalEvent) => void;
   range?: { start: string; end: string | null }; onDay?: (day: string) => void;
   marked?: string; onCell?: (day: string) => void;
   onEventMenu?: (e: CalEvent, x: number, y: number) => void; // 일정 막대 우클릭 (바탕화면만 넘김)
+  extra?: ReactNode; // 머리글 오른쪽에 붙는 것 (바탕화면: 아침 알림 설정)
 }) {
   const today = ymd(new Date());
   const cells = monthCells(month);
@@ -35,6 +36,7 @@ export function MonthGrid({ month, events, selected, loading, onMove, onPick, ra
       <header className="month-head">
         <span className="month-title">{y}년 {m}월</span>
         {loading && <span className="month-load">불러오는 중…</span>}
+        {extra && <span className="month-extra" onMouseDown={e => e.stopPropagation()}>{extra}</span>}
         <span className="month-nav">
           <button onClick={() => onMove(-1)} title="이전 달 (⌘[)">‹</button>
           <button onClick={() => onMove(0)} title="이번 달">오늘</button>

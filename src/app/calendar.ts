@@ -11,6 +11,12 @@ export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${p
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const fromYmd = (s: string) => new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
 export const shiftYmd = (s: string, n: number) => ymd(addDays(fromYmd(s), n));
+// 반복 일정: start부터 until까지(둘 다 포함) 고른 요일(0=일)마다의 날짜. 실수로 너무 많이 만들지 않게 max개까지
+export function repeatDates(start: string, until: string, weekdays: number[], max = 60): string[] {
+  const out: string[] = [];
+  for (let d = start; d <= until && out.length < max; d = shiftYmd(d, 1)) if (weekdays.includes(fromYmd(d).getDay())) out.push(d);
+  return out;
+}
 
 // "내일 오후 3시 치과" → { title: "치과", date: "2026-11-28", time: "15:00", end: null }. 날짜가 없으면 오늘
 // 언제까지: "12/1~12/5 워크숍", "내일부터 금요일까지 출장", "오후 2시~4시 회의" → end에 끝 날짜·시간

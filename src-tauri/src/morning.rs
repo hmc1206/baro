@@ -65,6 +65,14 @@ pub fn summary(today: &[Item], late: &[Item]) -> (String, String) {
 }
 
 // "08:00" → 시각. 형식이 틀리면 08:00
+// "7:5" → "07:05". 시각이 아니면 None (설정 화면에서 받은 값 검사)
+pub fn clean_time(s: &str) -> Option<String> {
+    let mut p = s.trim().split(':');
+    let h = p.next()?.trim().parse::<u32>().ok()?;
+    let m = p.next()?.trim().parse::<u32>().ok()?;
+    (p.next().is_none() && h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
 pub fn parse_time(s: &str) -> NaiveTime {
     let mut p = s.trim().split(':');
     let h = p.next().and_then(|x| x.trim().parse::<u32>().ok());
@@ -252,6 +260,14 @@ fn just_woke(prev: i64, now: i64) -> bool { now - prev > 60 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clean_time_checks_and_pads() {
+        assert_eq!(clean_time("7:5").as_deref(), Some("07:05"));
+        assert_eq!(clean_time(" 08:30 ").as_deref(), Some("08:30"));
+        assert_eq!(clean_time("24:00"), None);
+        assert_eq!(clean_time("8"), None);
+        assert_eq!(clean_time("아침"), None);
+    }
     fn ev(title: &str, start: &str, end: Option<&str>, done: Option<bool>) -> notion::Event {
         notion::Event { id: title.into(), title: title.into(), start: start.into(), end: end.map(Into::into), done, url: String::new(),
             account: String::new(), color: String::new(), db: String::new(), db_id: String::new() }

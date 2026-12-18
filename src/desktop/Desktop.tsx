@@ -4,7 +4,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emit, listen } from "@tauri-apps/api/event";
-import { type CalDb, type CalEvent, appUrl, dayList, eventsOn, isTimetree, shiftYmd, timeOf, ymd, paint } from "../app/calendar";
+import { type CalDb, type CalEvent, appUrl, dayList, eventsOn, isTimetree, repeatDates, shiftYmd, timeOf, ymd, paint } from "../app/calendar";
 import { addTodo } from "../commands";
 import { type Ledger, entryOf, wageGuess } from "../app/ledger";
 import { ICONS } from "../icons";
@@ -245,23 +245,41 @@ export function Desktop() {
   const [addPay, setAddPay] = useState(false);
   const [addEndTime, setAddEndTime] = useState("");
   const [addWage, setAddWage] = useState(""); // 시급(원). 비우면 같은 제목의 마지막 시급
+  // 추가 칸의 "↻ 반복": 시작 날짜부터 끝 날짜까지 고른 요일마다 같은 일정을 한 번에 만듦
+  const [addRep, setAddRep] = useState(false);
+  const [repDays, setRepDays] = useState<number[]>([]);
+  const [repUntil, setRepUntil] = useState("");
+  const repList = addRep ? repeatDates(addDate, repUntil, repDays) : [];
   const add = async (date = day, time = "", until = "") => {
     const t = text.trim();
     if (!t) return;
     if (addPay && (!time || !addEndTime)) { setMsg("알바는 시작·끝 시각을 넣어 주세요 (일한 시간을 세요)"); return; }
-    setText(""); setMsg("노션에 저장 중…");
+    const dates = addRep ? repeatDates(date || day, repUntil, repDays) : [date || day];
+    if (!dates.length) { setMsg("반복할 요일과 끝 날짜를 골라 주세요"); return; }
+    setText(""); setMsg(dates.length > 1 ? `노션에 ${dates.length}개 저장 중…` : "노션에 저장 중…");
     const typed = addWage.trim() ? Math.max(0, Math.round(+addWage)) : null;
+    // 가계부는 다 만든 뒤 한 번에 저장 (여러 개를 동시에 쓰다 서로 덮어쓰지 않게)
+    const made: [string, { title: string; start: string; end: string | null; wage: number | null }][] = [];
     const onCreated = addPay ? (id: string, title: string, start: string, end: string | null) => {
-      const wage = typed !== null && Number.isFinite(typed) ? typed : wageGuess(ledger, title);
-      invoke<Ledger>("ledger_set", { id, entry: { title, start, end, wage } })
-        // 시급을 적었으면 같은 제목의 시급 빈 일정도 같이 채움
-        .then(l => wage !== null ? invoke<Ledger>("ledger_wage_title", { title, wage, onlyEmpty: true }) : l)
-        .then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+      made.push([id, { title, start, end, wage: typed !== null && Number.isFinite(typed) ? typed : wageGuess(ledger, title) }]);
     } : undefined;
+    let last = "", done = 0;
     try {
-      setMsg(await addTodo(t, date || day, time || null, addPay ? null : until || null, addPay ? addEndTime : null, onCreated) + (addPay ? " · 가계부에 넣었어요" : ""));
-      setAddDate(day); setAddTime(""); setAddEnd(""); setAddEndTime(""); setAddPay(false); setAddWage("");
-    } catch (e) { setText(t); setMsg(String(e).replace(/^Error: /, "")); }
+      for (const d of dates) { last = await addTodo(t, d, time || null, addPay || addRep ? null : until || null, addPay ? addEndTime : null, onCreated); done++; }
+    } catch (e) {
+      if (!done) setText(t);
+      setMsg((done ? `${done}/${dates.length}개 만들고 멈췄어요 · ` : "") + String(e).replace(/^Error: /, ""));
+    }
+    if (made.length) {
+      const wage = made[0][1].wage, title = made[0][1].title;
+      invoke<Ledger>("ledger_add_many", { items: made })
+        .then(l => wage !== null ? invoke<Ledger>("ledger_wage_title", { title, wage, onlyEmpty: true }) : l) // 시급을 적었으면 같은 제목의 빈 시급도 채움
+        .then(setLedger).catch(err => setMsg(`가계부 저장 실패: ${err}`));
+    }
+    if (done === dates.length) {
+      setMsg((dates.length > 1 ? `✓ 노션에 ${dates.length}개 추가: ${t} (${dates[0].slice(5)} ~ ${dates[dates.length - 1].slice(5)})` : last) + (addPay ? " · 가계부에 넣었어요" : ""));
+      setAddDate(day); setAddTime(""); setAddEnd(""); setAddEndTime(""); setAddPay(false); setAddWage(""); setAddRep(false);
+    }
   };
 
   const d = fromYmd(day);
@@ -391,7 +409,7 @@ export function Desktop() {
               onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(addDate, addTime, addEnd); }} />
             <div className="dk-addrow">
               <input className="dk-add dk-when-in" type="date" value={addDate} title="시작 날짜" onChange={e => { const v = e.target.value || day; setAddDate(v); if (addEnd && addEnd <= v) setAddEnd(""); }} />
-              {addEnd ? <>
+              {addRep ? null : addEnd ? <>
                 <span className="dk-tilde">~</span>
                 <input className="dk-add dk-when-in" type="date" value={addEnd} min={shiftYmd(addDate, 1)} title="끝나는 날" onChange={e => setAddEnd(e.target.value > addDate ? e.target.value : "")} />
                 <button className="dk-link" onClick={() => setAddEnd("")}>하루만</button>
@@ -403,10 +421,19 @@ export function Desktop() {
                     placeholder={(() => { const g = wageGuess(ledger, text.trim()); return g ? `시급 ${g.toLocaleString("ko-KR")}` : "시급(원)"; })()} title="시급(원) · 비우면 같은 제목의 마지막 시급" /></>}
                 {!addPay && <button className="dk-link" onClick={() => setAddTime("")}>하루 종일로</button>}
               </> : <button className="dk-link" onClick={() => setAddTime("09:00")}>+ 시각 추가</button>}
+              <button className={`dk-link dk-pay${addRep ? " on" : ""}`} title="고른 요일마다 같은 일정을 끝 날짜까지 한 번에 만들어요"
+                onClick={() => { const on = !addRep; setAddRep(on); if (on) { setAddEnd(""); setRepDays([fromYmd(addDate).getDay()]); setRepUntil(shiftYmd(addDate, 27)); } }}>↻ 반복{addRep ? " ✓" : ""}</button>
               <button className={`dk-link dk-pay${addPay ? " on" : ""}`} title="알바 가계부에 넣기: 시작·끝 시각으로 일한 시간을 세고, 시급은 나중에 넣어도 돼요"
                 onClick={() => { const on = !addPay; setAddPay(on); if (on) { setAddEnd(""); if (!addTime) setAddTime("09:00"); if (!addEndTime) setAddEndTime(addTime ? addTime : "18:00"); } }}>₩ 알바{addPay ? " ✓" : ""}</button>
-              <button className="dk-btn primary" disabled={!text.trim()} onClick={() => add(addDate, addTime, addEnd)}>추가</button>
+              <button className="dk-btn primary" disabled={!text.trim() || (addRep && !repList.length)} onClick={() => add(addDate, addTime, addEnd)}>{addRep && repList.length ? `${repList.length}개 추가` : "추가"}</button>
             </div>
+            {addRep && <div className="dk-addrow dk-reprow">
+              {DAYS.map((n, i) => <button key={n} className={`dk-repday${repDays.includes(i) ? " on" : ""}`}
+                onClick={() => setRepDays(repDays.includes(i) ? repDays.filter(x => x !== i) : [...repDays, i])}>{n}</button>)}
+              <span className="dk-tilde">~</span>
+              <input className="dk-add dk-when-in" type="date" value={repUntil} min={addDate} title="반복 끝 날짜 (이 날 포함)" onChange={e => setRepUntil(e.target.value)} />
+              <span className="dk-repn">{repList.length ? `${repList.length}번${repList.length >= 60 ? " (최대)" : ""}` : "요일을 골라 주세요"}</span>
+            </div>}
           </div> }} />}
 
       {PANELS.filter(id => layout[id].open).map(id => (

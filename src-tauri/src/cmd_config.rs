@@ -32,10 +32,14 @@ pub fn morning_state(app: AppHandle) -> (bool, String) {
     config::load(&config_file(&app)).map(|c| (c.morning_reminder, c.morning_time)).unwrap_or((false, "08:00".into()))
 }
 #[tauri::command]
-pub fn morning_set(on: bool, app: AppHandle) -> Result<(), String> {
+pub fn morning_set(on: bool, time: Option<String>, app: AppHandle) -> Result<(), String> {
     let f = config_file(&app);
     let mut c = config::load(&f)?;
     c.morning_reminder = on;
+    if let Some(t) = time {
+        let t = morning::clean_time(&t).ok_or("시각은 07:30처럼 넣어 주세요")?;
+        c.morning_time = t;
+    }
     config::save(&f, &c)?;
     if on { morning::poke(); }
     Ok(())

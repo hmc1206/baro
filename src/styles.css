@@ -944,3 +944,15 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
   .dk-board .dk-time .dk-ledger-list { flex: 1 1 auto; min-height: 0; max-height: none; }
   .dk-board .dk-time:has(.dk-ledger-list) .dk-ledger { flex: 1 1 auto; } /* 펼친 목록은 남는 높이만큼 */
 }
+
+/* 반복 일정 요일 고르기 · 캘린더 머리글 아침 알림 */
+.dk-reprow { gap: 4px; }
+.dk-repday { width: 24px; height: 22px; border-radius: 6px; font-size: 11px; color: var(--muted); background: rgba(255,255,255,.05); }
+.dk-repday.on { color: var(--accent-ink); background: var(--accent); font-weight: 700; }
+.dk-repn { font-size: 11px; color: var(--muted); margin-left: 4px; }
+.month-extra { margin-left: auto; display: flex; align-items: center; }
+.month-extra + .month-nav { margin-left: 8px; }
+.dk-morning { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.dk-morning .dk-link { color: var(--muted); }
+.dk-morning.on .dk-link { color: var(--accent-hi); }
+.dk-morning .dk-when-in { width: 84px; padding: 2px 6px; font-size: 11px; }

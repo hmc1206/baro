@@ -18,6 +18,22 @@ import { marked } from "marked";
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // 달력: 칸이나 일정을 누르면 가운데 카드가 그 날로
+// 캘린더 머리글의 아침 할 일 알림 설정: ⏰ 눌러 켜기·끄기, 시각은 고친 뒤 칸을 벗어나면 저장
+function MorningChip({ onMsg }: { onMsg: (m: string) => void }) {
+  const [st, setSt] = useState<{ on: boolean; time: string } | null>(null);
+  const [time, setTime] = useState("");
+  useEffect(() => { invoke<[boolean, string]>("morning_state").then(([on, t]) => { setSt({ on, time: t }); setTime(t); }).catch(() => {}); }, []);
+  if (!st) return null;
+  const save = (on: boolean, t: string) => invoke("morning_set", { on, time: t })
+    .then(() => { setSt({ on, time: t }); onMsg(on ? `아침 할 일 알림: 매일 ${t}에 아이폰 미리 알림으로 와요` : "아침 할 일 알림을 껐어요"); })
+    .catch(e => { setTime(st.time); onMsg(`아침 알림 설정 실패: ${e}`); });
+  return <span className={`dk-morning${st.on ? " on" : ""}`}>
+    <button className="dk-link" title={st.on ? "아침 할 일 알림 끄기" : "아침 할 일 알림 켜기 (미리 알림 앱 → 아이폰)"} onClick={() => save(!st.on, time || st.time)}>⏰ {st.on ? "알림" : "알림 꺼짐"}</button>
+    {st.on && <input className="dk-add dk-when-in" type="time" value={time} title="아침 알림 시각" onChange={e => setTime(e.target.value)}
+      onBlur={() => { if (time && time !== st.time) save(true, time); }} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />}
+  </span>;
+}
+
 export function CalendarPanel({ day, onDay, onMsg }: { day: string; onDay: (d: string) => void; onMsg: (m: string) => void }) {
   const [month, setMonth] = useState(() => day.slice(0, 8) + "01");
   useEffect(() => setMonth(day.slice(0, 8) + "01"), [day]); // 고른 날(복사한 날 포함)이 바뀌면 그 달로
@@ -49,7 +65,7 @@ export function CalendarPanel({ day, onDay, onMsg }: { day: string; onDay: (d: s
   }, [menu]);
   return <>
     <MonthGrid month={month} events={events} loading={loading} marked={day} onCell={onDay} onPick={e => onDay(e.start.slice(0, 10))}
-      onEventMenu={(ev, x, y) => setMenu({ ev, x, y, copying: false })}
+      onEventMenu={(ev, x, y) => setMenu({ ev, x, y, copying: false })} extra={<MorningChip onMsg={onMsg} />}
       onMove={n => setMonth(n === 0 ? ymd(new Date()).slice(0, 8) + "01" : shiftMonth(month, n))} />
     {menu && !menu.copying && createPortal(
       <div ref={menuEl} className="dk-copy-menu" style={{ left: Math.min(menu.x, window.innerWidth - 170), top: Math.min(menu.y, window.innerHeight - 50) }} onContextMenu={e => e.preventDefault()}>
