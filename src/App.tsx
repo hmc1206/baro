@@ -18,6 +18,7 @@ import { DateBar } from "./app/DateBar";
 import { ItemList, ResultView, AiView, PwForm, SearchForm, MissingLinks, LinksPanel, MemoSide, ClipPreview, FilePreviewPane, ActionMenu, Footer, DocEditor } from "./app/views";
 import type { Pending } from "./app/useLauncherKeys";
 import { useLauncherKeys } from "./app/useLauncherKeys";
+import { useHighlighter } from "./app/useHighlighter";
 import { useLauncherEvents } from "./app/useLauncherEvents";
 import { useAi } from "./app/useAi";
 import { useNlm } from "./app/useNlm";
@@ -141,6 +142,9 @@ export default function App() {
   const filePrev = useFilePreview(mode === "files" ? items[sel]?.path : undefined);
   // 커리큘럼 미리보기의 체크박스 클릭 → 노트 파일에 체크/해제
   const onPreviewClick = (e: MouseEvent<HTMLElement>) => togglePreviewTask(e, curDoc, card);
+  // 커리큘럼·공부 카드 형광펜: 칠하면 노트 파일에 ==글== 로 저장하고 다시 읽음
+  const hl = useHighlighter(notes.search?.kind === "curriculum" && curDoc ? { id: notes.search.id, file: curDoc.file } : null,
+    () => { reloadDocs(); });
 
   useSearchEffects({ q, rev, mode, ui, res: homeRes, restoreSel, setSel, setMenu, setPending, setPick: nv.setPick, picking, memo, crit, memoPickAt });
   // 선택 항목이 보이도록 스크롤
@@ -249,9 +253,10 @@ export default function App() {
         // 노트 검색: 왼쪽 목록 + 오른쪽 노트 미리보기 (+ 아직 없는 링크로 개념 노트 만들기)
         <div className="split">
           {listEl}
-          <div className="preview" key={curDoc?.file}>
-            <article className={`md${notes.search?.kind === "curriculum" ? " tasks" : ""}`} onClick={onPreviewClick}
+          <div className="preview" key={curDoc?.file} onScroll={hl.clear}>
+            <article className={`md${notes.search?.kind === "curriculum" ? " tasks" : ""}`} onClick={onPreviewClick} onMouseUp={hl.onMouseUp}
               dangerouslySetInnerHTML={{ __html: nv.previewHtml }} />
+            {hl.button}
             {missingEl && <div className="links">{missingEl}</div>}
           </div>
         </div>
