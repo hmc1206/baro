@@ -7,6 +7,8 @@ import { marked } from "marked";
 import { invoke } from "@tauri-apps/api/core";
 import { getConfig, loadConfig } from "../commands";
 import { byStage, conceptDocs, conceptsOf, hubWarnings, loadDocs, localDate, nextUp, reviewGap, addDays, type Concept, type Doc, type NoteSearch } from "../notes";
+import { renderMarks } from "../app/highlight";
+import { useHighlighter } from "../app/useHighlighter";
 import { applyConcept, fieldProgress, isDoing, isDone, type Field, type Next } from "./curriculumData";
 
 export { fieldProgress };
@@ -98,8 +100,17 @@ export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
     const d = focus?.doc;
     if (!d) return "";
     const md = (d.body || "").replace(/<!--[\s\S]*?-->/g, "").trim();
-    return marked.parse(md || (d.stub ? "_아직 개념 노트가 없어요. 공부 카드에서 만들 수 있어요_" : "_내용이 없는 노트예요_"), { async: false }) as string;
+    return marked.parse(renderMarks(md) || (d.stub ? "_아직 개념 노트가 없어요. 공부 카드에서 만들 수 있어요_" : "_내용이 없는 노트예요_"), { async: false }) as string;
   }, [focus]);
+  // 형광펜: 노트 원문에 ==글== 로 저장하고, 화면의 본문에도 같은 변경 (못 하면 노트를 다시 읽음)
+  const hl = useHighlighter(focus?.doc?.file ? { id: focus.search.id, file: focus.doc.file } : null, op => {
+    const x = focus;
+    if (!x?.doc) return;
+    const b = op(x.doc.body || "");
+    if ("md" in b) setFocus(f => f && f.doc === x.doc ? { ...f, doc: { ...x.doc!, body: b.md } } : f);
+    else show(x.search, x.stage, x.c);
+  });
+  useEffect(() => hl.clear(), [focus?.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   const reload = () => {
     setBusy(true);
     return load().then(d => {
@@ -213,7 +224,8 @@ export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
           <small className="dk-cu-sub">{focus.stage.heading ?? focus.stage.name}{focus.c.review ? ` · 복습일 ${focus.c.review}` : ""}{focus.c.prereq && focus.c.prereq !== "없음" ? ` · 선행 ${focus.c.prereq}` : ""}</small>
           {focus.c.desc && <p className="dk-cu-desc">{focus.c.desc}</p>}
           {focus.loading ? empty("") : focus.error ? <p className="dk-cu-err">{focus.error}</p>
-            : <article className="md dk-cu-md" dangerouslySetInnerHTML={{ __html: focusHtml }} />}
+            : <article className="md dk-cu-md" onMouseUp={hl.onMouseUp} onScroll={hl.clear} dangerouslySetInnerHTML={{ __html: focusHtml }} />}
+          {hl.button}
           {focus.c.hubIndex >= 0 && <div className="dk-cu-state" role="group" aria-label="학습 상태">
             {STATES.map(v => <button key={v} className={focus.c.status === v ? "on" : ""} disabled={edit.busy} onClick={() => setState(focus, v)}>{v}</button>)}
             {focus.doc?.file && (focus.c.status === "복습 필요" || (focus.c.status === "완료" && !!focus.c.review && focus.c.review <= localDate())) &&

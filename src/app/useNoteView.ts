@@ -1,6 +1,7 @@
 // 노트 검색 화면: 노트 열기, 목록·그래프·미리보기 상태, ⌘R·⌘G·⌘L 키 (App.tsx에서 동작 그대로 옮김)
 import { useMemo, useState } from "react";
 import { marked } from "marked";
+import { renderMarks } from "./highlight";
 import { getConfig, loadConfig } from "../commands";
 import { loadDocs, rank, byCategory, byStage, nextUp, conceptHits, studyCard, Doc, NoteSearch } from "../notes";
 import { linkInfo } from "../graph";
@@ -78,7 +79,7 @@ export function useNoteView({ mode, q, sel, menu, setMenu, notes, setNotes, conc
       const info = [c.status ? `**상태** ${c.status}` : "", c.priority, c.prereq && c.prereq !== "없음" ? `**선행** ${c.prereq}` : "",
         tasks.length ? `**완료 기준** ${n}/${tasks.length}` : "", `${c.stage}`].filter(Boolean).join(" · ");
       const bar = tasks.length ? `<progress value="${n}" max="${tasks.length}"></progress>\n\n` : "";
-      return bar + (marked.parse(`> ${info}\n\n### ${curDoc.name}\n\n${card.md}`, { async: false }) as string)
+      return bar + (marked.parse(`> ${info}\n\n### ${curDoc.name}\n\n${renderMarks(card.md)}`, { async: false }) as string)
         .replace(/<input disabled="" type="checkbox"/g, '<input type="checkbox"').replace(/<input checked="" disabled="" type="checkbox"/g, '<input checked="" type="checkbox"');
     }
     if (notes.search?.kind === "curriculum") {
@@ -86,7 +87,7 @@ export function useNoteView({ mode, q, sel, menu, setMenu, notes, setNotes, conc
       const info = [tasks.length ? `**진도** ${n}/${tasks.length} (${Math.round(n / tasks.length * 100)}%)` : "",
         `**상태** ${STATUS[st] ?? st}`, curDoc.meta.week ? `**기간** ${weekLabel(curDoc.meta.week)}` : curDoc.meta.hours ? `**시간** ${curDoc.meta.hours}` : ""].filter(Boolean).join(" · ");
       const bar = tasks.length ? `<progress value="${n}" max="${tasks.length}"></progress>\n\n` : "";
-      return bar + (marked.parse(`> ${info}\n\n${md}`, { async: false }) as string).replace(/<input disabled="" type="checkbox"/g, '<input type="checkbox"')
+      return bar + (marked.parse(`> ${info}\n\n${renderMarks(md)}`, { async: false }) as string).replace(/<input disabled="" type="checkbox"/g, '<input type="checkbox"')
         .replace(/<input checked="" disabled="" type="checkbox"/g, '<input checked="" type="checkbox"');
     }
     return marked.parse(md, { async: false }) as string;
