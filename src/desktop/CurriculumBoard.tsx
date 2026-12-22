@@ -9,6 +9,8 @@ import { getConfig, loadConfig } from "../commands";
 import { byStage, conceptDocs, conceptsOf, hubWarnings, loadDocs, localDate, nextUp, reviewGap, addDays, type Concept, type Doc, type NoteSearch } from "../notes";
 import { renderMarks, wikiNames } from "../app/highlight";
 import { useHighlighter } from "../app/useHighlighter";
+import { hidePractice } from "../app/practice";
+import { PracticeCode } from "../app/PracticeCode";
 import { applyConcept, fieldProgress, isDoing, isDone, type Field, type Next } from "./curriculumData";
 
 export { fieldProgress };
@@ -99,7 +101,7 @@ export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
   const focusHtml = useMemo(() => {
     const d = focus?.doc;
     if (!d) return "";
-    const md = (d.body || "").replace(/<!--[\s\S]*?-->/g, "").trim();
+    const md = hidePractice(d.body || "").replace(/<!--[\s\S]*?-->/g, "").trim();
     return marked.parse(wikiNames(renderMarks(md)) || (d.stub ? "_아직 개념 노트가 없어요. 공부 카드에서 만들 수 있어요_" : "_내용이 없는 노트예요_"), { async: false }) as string;
   }, [focus]);
   // 형광펜: 노트 원문에 ==글== 로 저장하고, 화면의 본문에도 같은 변경 (못 하면 노트를 다시 읽음)
@@ -226,6 +228,7 @@ export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
           {focus.loading ? empty("") : focus.error ? <p className="dk-cu-err">{focus.error}</p>
             : <article className="md dk-cu-md" onMouseUp={hl.onMouseUp} onScroll={hl.clear} dangerouslySetInnerHTML={{ __html: focusHtml }} />}
           {hl.button}
+          {focus.doc?.file && <PracticeCode id={focus.search.id} file={focus.doc.file} />}
           {focus.c.hubIndex >= 0 && <div className="dk-cu-state" role="group" aria-label="학습 상태">
             {STATES.map(v => <button key={v} className={focus.c.status === v ? "on" : ""} disabled={edit.busy} onClick={() => setState(focus, v)}>{v}</button>)}
             {focus.doc?.file && (focus.c.status === "복습 필요" || (focus.c.status === "완료" && !!focus.c.review && focus.c.review <= localDate())) &&

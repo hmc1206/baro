@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
-import { fmtSize, shortDir } from "../app/filekinds";
+import { fileKind, fmtSize, shortDir } from "../app/filekinds";
 import type { FilePrev } from "../app/views";
 import type { CalEvent } from "../app/calendar";
 
@@ -59,7 +59,7 @@ const ago = (sec: number) => {
 const ext = (p: string) => { const n = base(p); const i = n.lastIndexOf("."); return i > 0 ? n.slice(i + 1).toUpperCase().slice(0, 4) : "·"; };
 const cut = (t: string) => { const l = t.split("\n"); const s = l.slice(0, 60).join("\n"); return s.length > 4000 || l.length > 60 ? s.slice(0, 4000) + "\n…" : s; };
 
-function PickPreview({ path }: { path?: string }) {
+export function PickPreview({ path }: { path?: string }) {
   const [st, setSt] = useState<{ path: string; prev: FilePrev | null } | null>(null);
   useEffect(() => {
     if (!path) return;
@@ -83,7 +83,8 @@ function PickPreview({ path }: { path?: string }) {
   );
 }
 
-export function AttSearch({ onPick, onClose, linked }: { onPick: (path: string) => void; onClose: () => void; linked: string[] }) {
+// code: 검색어가 없을 때 최근 코드 파일만 (실습 코드 연결)
+export function AttSearch({ onPick, onClose, linked, code }: { onPick: (path: string) => void; onClose: () => void; linked: string[]; code?: boolean }) {
   const [q, setQ] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
   const [stats, setStats] = useState<Record<string, Stat>>({});
@@ -99,13 +100,13 @@ export function AttSearch({ onPick, onClose, linked }: { onPick: (path: string) 
       invoke<string[]>(q.trim() ? "files_wide" : "files_recent", q.trim() ? { q: q.trim() } : {})
         .then(p => {
           if (!live) return;
-          const top = p.slice(0, 60);
+          const top = (code && !q.trim() ? p.filter(x => fileKind(x) === "코드") : p).slice(0, 60);
           setPaths(top); setSel(0);
           invoke<Stat[]>("file_stats", { paths: top }).then(r => { if (live) setStats(Object.fromEntries(top.map((x, i) => [x, r[i]]))); }).catch(() => {});
         }).catch(() => {}).finally(() => live && setLoading(false));
     }, q.trim() ? 220 : 0);
     return () => { live = false; clearTimeout(t); };
-  }, [q]);
+  }, [q, code]);
   useEffect(() => { list.current?.children[sel]?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const pick = (p: string) => { onPick(p); onClose(); };
   const key = (e: React.KeyboardEvent) => {
@@ -117,7 +118,7 @@ export function AttSearch({ onPick, onClose, linked }: { onPick: (path: string) 
   return createPortal(
     <div className="dk-pick-back" onMouseDown={onClose}>
       <div className="dk-pick dk-glass" role="dialog" aria-label="연결할 파일 고르기" onKeyDown={key} onMouseDown={e => e.stopPropagation()}>
-        <input ref={box} className="dk-pin dk-pick-q" value={q} placeholder="연결할 파일 이름 (비우면 최근 파일) · ↑↓ 이동 · Enter 연결 · Esc 닫기" onChange={e => setQ(e.target.value)} />
+        <input ref={box} className="dk-pin dk-pick-q" value={q} placeholder={`연결할 ${code ? "파일·폴더 이름 (비우면 최근 코드)" : "파일 이름 (비우면 최근 파일)"} · ↑↓ 이동 · Enter 연결 · Esc 닫기`} onChange={e => setQ(e.target.value)} />
         <div className="dk-pick-body">
           <ul className="dk-pick-res" ref={list}>
             {paths.map((p, i) => {

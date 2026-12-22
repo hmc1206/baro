@@ -983,3 +983,20 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-hl-btn { position: fixed; z-index: 2100; transform: translate(-50%, calc(-100% - 6px)); padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
   color: #2a2300; background: #ffdd40; box-shadow: 0 6px 18px rgba(0,0,0,.4); white-space: nowrap; }
 .dk-hl-btn.err { width: max-content; max-width: 300px; white-space: normal; font-weight: 500; color: #fff; background: #8a2b2b; cursor: pointer; }
+
+/* 개념 노트에 연결한 실습 코드 */
+.pc { flex: none; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.preview .pc { margin-top: 14px; }
+.pc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.pc-row > b { margin-right: 4px; font-weight: 650; }
+.pc button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.pc .dk-att-chip { max-width: 100%; }
+.pc-gone { padding-right: 6px; font-size: 11px; }
+.pc-err { margin: 6px 0 0; font-size: 12px; color: #f0a4a4; }
+.pc-prev { height: 200px; margin-top: 8px; display: grid; }
+/* 런처 창(760×480)에서 쓸 때: 바탕화면 색 변수가 없고 창이 작음 */
+:root:not(.desk) .pc .dk-att-chip { background: transparent; }
+:root:not(.desk) :is(.pc-prev, .dk-pick-back) { --text:#EEF2EF; --muted:rgba(226,236,232,.58); --line:rgba(190,230,220,.12); --field:rgba(255,255,255,.06);
+  --accent-hi:color-mix(in srgb, var(--accent) 62%, #FFF4DE); --tile:rgba(160,220,205,.07); color: var(--text); }
+:root:not(.desk) .pc-prev .dk-pick-prev { background: rgba(14,26,26,.97); }
+:root:not(.desk) .dk-pick { width: calc(100vw - 32px); height: calc(100vh - 32px); }
