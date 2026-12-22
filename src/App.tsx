@@ -19,6 +19,7 @@ import { ItemList, ResultView, AiView, PwForm, SearchForm, MissingLinks, LinksPa
 import type { Pending } from "./app/useLauncherKeys";
 import { useLauncherKeys } from "./app/useLauncherKeys";
 import { useHighlighter } from "./app/useHighlighter";
+import { PracticeCode } from "./app/PracticeCode";
 import { useLauncherEvents } from "./app/useLauncherEvents";
 import { useAi } from "./app/useAi";
 import { useNlm } from "./app/useNlm";
@@ -257,6 +258,7 @@ export default function App() {
             <article className={`md${notes.search?.kind === "curriculum" ? " tasks" : ""}`} onClick={onPreviewClick} onMouseUp={hl.onMouseUp}
               dangerouslySetInnerHTML={{ __html: nv.previewHtml }} />
             {hl.button}
+            {notes.search?.kind === "curriculum" && curDoc?.concept && curDoc.file && <PracticeCode id={notes.search.id} file={curDoc.file} />}
             {missingEl && <div className="links">{missingEl}</div>}
           </div>
         </div>
