@@ -5,6 +5,7 @@
 //  passwords: 비밀번호 모음 — 노트 하나 = 계정 하나. 머리말 password(·login·ssh·key_file)를 가려서 보여 주고 수정
 //  curriculum: 커리큘럼 — 노트 하나 = 단계 하나. 머리말 status·week와 체크박스 진도, 미리보기에서 바로 체크
 import { invoke } from "@tauri-apps/api/core";
+import { stripMarks } from "./app/highlight.ts";
 
 export type NoteKind = "commands" | "notes" | "snippets" | "passwords" | "curriculum" | "write";
 export type NoteSearch = { id: string; name: string; dir: string; kind: NoteKind };
@@ -535,8 +536,9 @@ export function criteriaOf(d: Doc): Criterion[] {
     if (m) {
       const index = n++;
       if (inSec && !/^\s/.test(l)) {
-        const lm = m[2].trim().match(/^\*\*(.+?)\*\*\s*[:：]?\s*(.*)$/);
-        cur = { index, label: lm ? lm[1].trim() : m[2].trim().slice(0, 20), desc: lm ? lm[2] : m[2].trim(), text: m[2].trim(), done: m[1] !== " ", evidence: [] };
+        const t = stripMarks(m[2].trim()); // 형광펜(==)이 칠해져 있어도 라벨을 읽게
+        const lm = t.match(/^\*\*(.+?)\*\*\s*[:：]?\s*(.*)$/);
+        cur = { index, label: lm ? lm[1].trim() : t.slice(0, 20), desc: lm ? lm[2] : t, text: m[2].trim(), done: m[1] !== " ", evidence: [] };
         out.push(cur);
       } else cur = null;
       continue;
