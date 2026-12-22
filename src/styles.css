@@ -892,6 +892,7 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 /* 파일 연결 큰 팝업 (.dk-pick*) */
 .dk-pick-back { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; background: rgba(2,10,10,.45); }
 .dk-pick { position: relative; width: min(900px, calc(100vw - 48px)); height: min(620px, calc(100vh - 200px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: hidden; background: rgba(14,26,26,.97); animation: dk-in .14s ease-out; }
+.dk-pick.dk-glass { -webkit-backdrop-filter: none; backdrop-filter: none; } /* 배경이 거의 불투명해서 흐림 효과는 안 보이고 스크롤만 느려짐 */
 .dk-pick > .dk-pick-q { flex: none; font-size: 14px; padding: 10px 12px; }
 .dk-pick-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 12px; }
 .dk-pick-res { list-style: none; margin: 0; padding: 0 4px 0 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }

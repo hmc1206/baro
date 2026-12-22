@@ -1,5 +1,5 @@
 // 할 일에 연결한 로컬 파일: 경로만 이 Mac(todo-files.json)에 기억하고, 파일 찾기와 같은 검색으로 고름
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { fileKind, fmtSize, shortDir } from "../app/filekinds";
@@ -61,12 +61,23 @@ const cut = (t: string) => { const l = t.split("\n"); const s = l.slice(0, 60).j
 
 export function PickPreview({ path }: { path?: string }) {
   const [st, setSt] = useState<{ path: string; prev: FilePrev | null } | null>(null);
+  // 큰 문서는 썸네일을 만드는 데 몇 초 걸려서, 한 번에 하나만 만들고 끝나면 그때 고른 파일로 넘어감
+  const want = useRef<string | undefined>(undefined), busy = useRef(false);
   useEffect(() => {
+    want.current = path;
     if (!path) return;
-    let live = true;
-    const t = setTimeout(() => invoke<FilePrev>("file_preview", { path })
-      .then(p => p, () => null).then(p => { if (live) setSt({ path, prev: p }); }), 120);
-    return () => { live = false; clearTimeout(t); };
+    const load = async () => {
+      if (busy.current) return;
+      busy.current = true;
+      for (let p = want.current, done = ""; p && p !== done; p = want.current) {
+        const prev = await invoke<FilePrev>("file_preview", { path: p }).catch(() => null);
+        if (want.current === p) setSt({ path: p, prev });
+        done = p;
+      }
+      busy.current = false;
+    };
+    const t = setTimeout(load, 200);
+    return () => { clearTimeout(t); want.current = undefined; };
   }, [path]);
   if (!path) return <div className="dk-pick-prev"><p className="dk-pick-hint">파일을 고르면 내용이 여기에 보여요</p></div>;
   const loading = st?.path !== path;
@@ -82,6 +93,20 @@ export function PickPreview({ path }: { path?: string }) {
     </div>
   );
 }
+
+// 결과 한 줄. 바뀐 줄만 다시 그림
+const PickRow = memo(function PickRow({ p, i, on, has, s, onMove, onPick }: { p: string; i: number; on: boolean; has: boolean; s?: Stat; onMove: (i: number, e: React.MouseEvent) => void; onPick: (p: string) => void }) {
+  return (
+    <li className={`${on ? "on" : ""}${has ? " has" : ""}`} onMouseMove={e => onMove(i, e)} onClick={() => onPick(p)} title={nfc(p)}>
+      <span className="dk-pick-ext">{ext(p)}</span>
+      <span className="dk-pick-main">
+        <span className="dk-att-name">{base(p)}</span>
+        <small>{shortDir(nfc(p))}</small>
+      </span>
+      <span className="dk-pick-side">{has ? <b>연결됨</b> : s ? <>{ago(s.modified)}<br />{fmtSize(s.size)}</> : null}</span>
+    </li>
+  );
+});
 
 // code: 검색어가 없을 때 최근 코드 파일만 (실습 코드 연결)
 export function AttSearch({ onPick, onClose, linked, code }: { onPick: (path: string) => void; onClose: () => void; linked: string[]; code?: boolean }) {
@@ -107,12 +132,28 @@ export function AttSearch({ onPick, onClose, linked, code }: { onPick: (path: st
     }, q.trim() ? 220 : 0);
     return () => { live = false; clearTimeout(t); };
   }, [q, code]);
-  useEffect(() => { list.current?.children[sel]?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  useEffect(() => { list.current?.scrollTo(0, 0); }, [paths]);
+  // ↑↓로 옮길 때만 그 줄이 보이게 스크롤 (마우스로 스크롤할 때 목록을 끌어당기지 않게)
+  const byKey = useRef(false);
+  useEffect(() => {
+    if (byKey.current) list.current?.children[sel]?.scrollIntoView({ block: "nearest" });
+    byKey.current = false;
+  }, [sel]);
+  // 스크롤로 줄이 마우스 밑을 지나가는 것은 무시하고, 마우스를 실제로 움직였을 때만 고름
+  const at = useRef("");
+  const onMove = useCallback((i: number, e: React.MouseEvent) => {
+    const now = `${e.screenX},${e.screenY}`;
+    if (at.current && at.current !== now) { byKey.current = false; setSel(i); }
+    at.current = now;
+  }, []);
   const pick = (p: string) => { onPick(p); onClose(); };
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  const onRow = useCallback((p: string) => pickRef.current(p), []);
   const key = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setSel(s => Math.min(s + 1, paths.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setSel(s => Math.max(s - 1, 0)); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); byKey.current = true; setSel(s => Math.min(s + 1, paths.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); byKey.current = true; setSel(s => Math.max(s - 1, 0)); }
     else if (e.key === "Enter" && paths[sel] && !e.nativeEvent.isComposing) { e.preventDefault(); pick(paths[sel]); }
   };
   return createPortal(
@@ -121,19 +162,7 @@ export function AttSearch({ onPick, onClose, linked, code }: { onPick: (path: st
         <input ref={box} className="dk-pin dk-pick-q" value={q} placeholder={`연결할 ${code ? "파일·폴더 이름 (비우면 최근 코드)" : "파일 이름 (비우면 최근 파일)"} · ↑↓ 이동 · Enter 연결 · Esc 닫기`} onChange={e => setQ(e.target.value)} />
         <div className="dk-pick-body">
           <ul className="dk-pick-res" ref={list}>
-            {paths.map((p, i) => {
-              const s = stats[p];
-              return (
-                <li key={p} className={`${i === sel ? "on" : ""}${linked.includes(p) ? " has" : ""}`} onMouseEnter={() => setSel(i)} onClick={() => pick(p)} title={nfc(p)}>
-                  <span className="dk-pick-ext">{ext(p)}</span>
-                  <span className="dk-pick-main">
-                    <span className="dk-att-name">{base(p)}</span>
-                    <small>{shortDir(nfc(p))}</small>
-                  </span>
-                  <span className="dk-pick-side">{linked.includes(p) ? <b>연결됨</b> : s ? <>{ago(s.modified)}<br />{fmtSize(s.size)}</> : null}</span>
-                </li>
-              );
-            })}
+            {paths.map((p, i) => <PickRow key={p} p={p} i={i} on={i === sel} has={linked.includes(p)} s={stats[p]} onMove={onMove} onPick={onRow} />)}
             {!paths.length && <li className="dk-pick-none">{loading ? "찾는 중…" : q.trim() ? "찾는 파일이 없어요" : "최근 파일이 없어요"}</li>}
           </ul>
           <PickPreview path={paths[sel]} />
