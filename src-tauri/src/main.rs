@@ -24,6 +24,10 @@ mod timetree;
 mod todo_files;
 mod ledger;
 mod desktop;
+#[cfg(target_os = "macos")]
+mod ax;
+mod dock;
+mod dockbar;
 mod rag;
 mod search;
 mod shot;
@@ -277,6 +281,8 @@ fn main() {
             }
             // 바탕화면 모드가 켜져 있었으면 바탕화면 창을 다시 깔기
             if desktop::is_on(&data_dir(&h)) { if let Err(e) = desktop::open(&h) { log::write(&format!("바탕화면 창 실패: {e}")); } }
+            // macOS Dock 대신 쓰기로 했으면 어디서나 나오는 독도
+            if dockbar::is_on(&data_dir(&h)) { if let Err(e) = dockbar::open(&h) { log::write(&format!("독 창 실패: {e}")); } }
             clip::start(&data_dir(&h).join("clipboard.json"), config::load(&config_file(&h)).map(|c| c.clipboard_history).unwrap_or(true));
             if let Ok(b) = std::fs::read(usage_file(&h)) {
                 if let Ok(u) = serde_json::from_slice(&b) { *h.state::<AppState>().usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = u; }
@@ -328,7 +334,7 @@ fn main() {
             if *app.state::<AppState>().suspended.lock().unwrap_or_else(std::sync::PoisonError::into_inner) { register_hotkeys(app); }
         })
         .invoke_handler(tauri::generate_handler![open_vocab, vocab_due, vocab_grade, cmd_window::log_error, cmd_launch::search, cmd_launch::apps, cmd_launch::icon, cmd_launch::launch, cmd_launch::open_path, cmd_launch::reveal,
-            todo_files::todo_files, todo_files::todo_file_add, todo_files::todo_file_remove, ledger::ledger_all, ledger::ledger_set, ledger::ledger_wage, ledger::ledger_sync, ledger::ledger_add_many, ledger::ledger_wage_title,
+            dock::dock_apps, dock::dock_set, dock::dock_open, dock::dock_quit, dock::dock_windows, dock::dock_window_open, dock::dock_trash, dockbar::dock_mode, dockbar::dock_mode_set, dockbar::dock_hold, dockbar::dock_hide, todo_files::todo_files, todo_files::todo_file_add, todo_files::todo_file_remove, ledger::ledger_all, ledger::ledger_set, ledger::ledger_wage, ledger::ledger_sync, ledger::ledger_add_many, ledger::ledger_wage_title,
             cmd_launch::files_wide, cmd_launch::files_recent, cmd_launch::file_preview, cmd_launch::file_stats, cmd_launch::open_url, cmd_launch::hide, cmd_launch::files,
             cmd_config::get_config, cmd_launch::open_config, cmd_launch::system_cmd, cmd_launch::paste, cmd_launch::window_layout, cmd_ai::ask_ai,
             cmd_ai::ask_notes, cmd_ai::notes_embed_build, cmd_ai::save_ai, cmd_ai::nlm_pack, cmd_ai::nlm_save, cmd_ai::nlm_guide, cmd_launch::permissions, cmd_launch::open_settings, cmd_config::ext_list,

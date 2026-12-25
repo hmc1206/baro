@@ -92,6 +92,7 @@ dependencies = [
  "futures-util",
  "fuzzy-matcher",
  "keyring",
+ "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-core-graphics",

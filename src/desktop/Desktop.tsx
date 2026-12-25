@@ -17,6 +17,8 @@ import { TodoBoard } from "./TodoBoard";
 import { AttChips, useTodoFiles } from "./TodoFiles";
 import { CurriculumBoard } from "./CurriculumBoard";
 import { WordCard } from "./WordCard";
+import { DockApps, useDockHover } from "./DockApps";
+import { DOCK, SCREENS, type View } from "./features";
 import { AiPanel, CalendarPanel, ClipPanel, FilesPanel, MemoPanel, NotesPanel, WindowPanel } from "./panels";
 import { type Area, type Layout, type PanelId, type Rect, PANELS, fit, reserve, restore, settle } from "./layout";
 
@@ -25,16 +27,6 @@ const WEEK = 7;      // 띠에 보이는 날 수 (오늘부터)
 const BACK = 30;     // 밀린 할 일을 찾는 범위
 const REFRESH = 60_000; // 노션 앱에서 바꾼 것도 1분 안에 (Baro·MCP에서 바꾼 것은 cal-changed로 바로)
 // 독 버튼: panel이 있으면 바탕화면 패널로 열고, 없으면 런처를 그 기능으로
-const DOCK: { action: string; icon: string; label: string; panel?: PanelId }[] = [
-  { action: "baro", icon: "search", label: "검색" },
-  { action: "files", icon: "folder", label: "파일 찾기", panel: "files" },
-  { action: "memo", icon: "memo", label: "빠른 메모", panel: "memo" },
-  { action: "calendar", icon: "daily", label: "캘린더", panel: "calendar" }, // ↗로 런처 달력 화면 (수정·삭제)
-  { action: "clipboard", icon: "clip", label: "클립보드", panel: "clipboard" },
-  { action: "graph", icon: "graph", label: "노트 · 그래프", panel: "notes" },
-  { action: "window", icon: "max", label: "창 · 시스템", panel: "window" },
-  { action: "ai", icon: "ai", label: "AI에게 묻기", panel: "ai" },
-];
 
 type Data = { events: CalEvent[]; dbs: CalDb[]; error: string | null; loaded?: boolean; range?: { start: string; end: string } }; // loaded: 노션에서 한 번이라도 받았는지, range: 받은 범위
 // 메뉴 막대·Dock 자리 (WebKit의 screen.availTop은 표준 타입에 없음)
@@ -47,9 +39,7 @@ const MAIN = LABEL === "desktop";
 const SUFFIX = MAIN ? "" : `.${LABEL}`;
 const STORE = `baro.desktop.panels${SUFFIX}`;
 // 바탕화면 화면 세 개: 홈(지금 할 일 하나를 크게) · 할 일(그날 계획 전체) · 커리큘럼(다음 공부·분야별 진행). 마지막으로 본 화면을 기억
-type View = "home" | "todo" | "study";
 const SCREEN_KEY = `baro.desktop.screen${SUFFIX}`;
-const SCREENS: { id: View; icon: string; label: string }[] = [{ id: "home", icon: "home", label: "홈" }, { id: "todo", icon: "tasks", label: "할 일" }, { id: "study", icon: "curriculum", label: "커리큘럼" }];
 // 패널을 둘 수 있는 자리 (메뉴 막대 아래 ~ 독 위)
 const area = (): Area => ({ w: window.innerWidth, h: window.innerHeight, top: Math.max(availTop, 28), bottom: Math.max(screen.height - availTop - screen.availHeight, 0) + 84 });
 const loadLayout = (): Layout => { let v: unknown = null; try { v = JSON.parse(localStorage.getItem(STORE) ?? "null"); } catch { /* 저장된 배치 없음 */ } return restore(v, area()); };
@@ -60,6 +50,7 @@ const fromYmd = (s: string) => new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.s
 
 export function Desktop() {
   const [now, setNow] = useState(() => new Date());
+  const bar = useDockHover();
   const today = ymd(now);
   const [day, setDay] = useState(today);
   const [data, setData] = useState<Data>({ events: [], dbs: [], error: null });
@@ -113,6 +104,8 @@ export function Desktop() {
   // 노트 패널을 어떤 노트 검색(또는 전체 그래프)으로 열지. 단축키·런처 검색에서 정해 줌
   const [notesAt, setNotesAt] = useState({ id: "__vault", graph: false, n: 0 });
   const openPanel = (p: string) => {
+    // "screen:home|todo|study": 바탕화면 화면 전환
+    if (p.startsWith("screen:")) { const v = p.slice(7); if (v === "home" || v === "todo" || v === "study") go(v); return; }
     const id = (p.startsWith("notes") || p === "graph" ? "notes" : p) as PanelId;
     if (!PANELS.includes(id)) return;
     if (id === "notes") setNotesAt(o => ({ id: p.startsWith("notes:") ? p.slice(6) : "__vault", graph: p === "graph", n: o.n + 1 }));
@@ -450,20 +443,21 @@ export function Desktop() {
         </Panel>
       ))}
 
-      <nav className="dk-dock dk-glass">
-        {SCREENS.map(v => { const Svg = ICONS[v.icon]; return <button key={v.id} className={`dk-scr${scr === v.id ? " on" : ""}`} title={v.label} onClick={() => go(v.id)}>
+      <nav ref={bar} className="dk-dock dk-glass">
+        {SCREENS.map(v => { const Svg = ICONS[v.icon]; return <button key={v.id} className={`dk-tab dk-scr${scr === v.id ? " on" : ""}`} aria-label={v.label} onClick={() => go(v.id)}>
           <Svg size={20} strokeWidth={2} /><span>{v.label}</span></button>; })}
         <span className="dk-sep" />
         {DOCK.map(b => {
           const Svg = ICONS[b.icon];
           const on = b.panel && layout[b.panel].open;
-          return <button key={b.action} className={on ? "on" : ""} title={b.label}
+          return <button key={b.action} className={`dk-tab${on ? " on" : ""}`} aria-label={b.label} title={b.panel ? (on ? "닫기" : "바탕화면에 열기") : "런처로 열기"}
             onClick={() => b.panel ? togglePanel(b.panel) : invoke("open_launcher", { action: b.action })}>
-            <Svg size={20} strokeWidth={2} /><span>{b.label}{b.panel ? (on ? " 닫기" : " · 바탕화면에 열기") : " · 런처"}</span>
+            <Svg size={20} strokeWidth={2} /><span>{b.label}</span>
             {b.panel && layout[b.panel].pinned && <i className="dk-pinned" />}</button>;
         })}
+        <DockApps onMsg={setMsg} />
         <span className="dk-sep" />
-        <button title="바탕화면 모드 끄기 (메뉴 막대 Baro 아이콘에서 다시 켜기)" onClick={() => invoke("desktop_set", { on: false })}>
+        <button className="dk-tab" title="바탕화면 모드 끄기 (메뉴 막대 Baro 아이콘에서 다시 켜기)" onClick={() => invoke("desktop_set", { on: false })}>
           {(() => { const P = ICONS.power; return <P size={20} strokeWidth={2} />; })()}<span>끄기</span></button>
       </nav>
       {msg && <div className="dk-toast dk-glass">{msg}</div>}
