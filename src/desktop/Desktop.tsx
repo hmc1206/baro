@@ -104,8 +104,14 @@ export function Desktop() {
   // 노트 패널을 어떤 노트 검색(또는 전체 그래프)으로 열지. 단축키·런처 검색에서 정해 줌
   const [notesAt, setNotesAt] = useState({ id: "__vault", graph: false, n: 0 });
   const openPanel = (p: string) => {
-    // "screen:home|todo|study": 바탕화면 화면 전환
+    // "screen:home|todo|study": 바탕화면 화면 전환 (헤이 맥 "바로 커리큘럼 열어줘" → baro://screen/study)
     if (p.startsWith("screen:")) { const v = p.slice(7); if (v === "home" || v === "todo" || v === "study") go(v); return; }
+    // "ledger": 알바 가계부는 할 일 화면 안의 상자 → 할 일로 가서 그 상자를 보여 주고 잠깐 강조
+    if (p === "ledger") {
+      go("todo");
+      setTimeout(() => { const el = document.querySelector(".dk-time"); if (!el) return; el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("dk-flash"); setTimeout(() => el.classList.remove("dk-flash"), 1600); }, 250);
+      return;
+    }
     const id = (p.startsWith("notes") || p === "graph" ? "notes" : p) as PanelId;
     if (!PANELS.includes(id)) return;
     if (id === "notes") setNotesAt(o => ({ id: p.startsWith("notes:") ? p.slice(6) : "__vault", graph: p === "graph", n: o.n + 1 }));
@@ -364,9 +370,9 @@ export function Desktop() {
           </article>}
         </section>
 
-        {/* 홈 오른쪽: 그날 할 일 짧게 (누르면 위 카드로) */}
-        {ready && list.length > 0 && <section className="dk-homelist dk-glass">
-          <div className="dk-box-k"><b>{rel} 할 일</b><em>{list.length - left}/{list.length} 완료</em></div>
+        {/* 홈 오른쪽: 그날 할 일 짧게 (누르면 위 카드로) + 빠른 추가를 한 카드로 (카드 하나만큼 높이를 아껴 낮은 모니터에서도 안 겹치게) */}
+        <section className={`dk-homelist dk-glass dk-today${ready && list.length > 0 ? "" : " empty"}`}>
+          {ready && list.length > 0 && <><div className="dk-box-k"><b>{rel} 할 일</b><em>{list.length - left}/{list.length} 완료</em></div>
           <ul className="dk-rows">
             {list.slice(0, 6).map((e, i) => (
               <li key={e.id} className={`${i === pos ? "on" : ""}${e.done ? " done" : ""}`} onClick={() => setAt(i)}>
@@ -377,17 +383,16 @@ export function Desktop() {
               </li>
             ))}
             {list.length > 6 && <li className="dk-blank" onClick={() => go("todo")}>외 {list.length - 6}개 · 할 일 화면에서 보기 →</li>}
-          </ul>
-        </section>}
-        <section className="dk-quick dk-glass">
-          <span className="dk-quick-k">빠른 추가</span>
-          <input className="dk-add" value={text} placeholder={`${rel}에 할 일 추가 · 예: 3시 회의, 내일 장보기 (Enter)`}
-            onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} />
-          <button className="dk-btn" onClick={() => go("todo")}>{rel} 계획 보기 →</button>
+          </ul></>}
+          <div className="dk-quick">
+            <input className="dk-add" value={text} placeholder={`${rel}에 할 일 추가 · 예: 3시 회의, 내일 장보기 (Enter)`}
+              onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} />
+            <button className="dk-btn" onClick={() => go("todo")}>{rel} 계획 보기 →</button>
+          </div>
         </section>
         <WordCard onMsg={setMsg} />
         {/* 다가오는 일: 고른 날 다음 7일 안의 안 한 일 (누르면 그날로) */}
-        {ready && upcoming.length > 0 && <section className="dk-homelist dk-glass">
+        {ready && upcoming.length > 0 && <section className="dk-homelist dk-glass dk-up">
           <div className="dk-box-k"><b>다가오는 일</b><em>{upcoming.length}</em></div>
           <ul className="dk-rows">
             {upcoming.map(e => (
@@ -444,8 +449,8 @@ export function Desktop() {
       ))}
 
       <nav ref={bar} className="dk-dock dk-glass">
-        {SCREENS.map(v => { const Svg = ICONS[v.icon]; return <button key={v.id} className={`dk-tab dk-scr${scr === v.id ? " on" : ""}`} aria-label={v.label} onClick={() => go(v.id)}>
-          <Svg size={20} strokeWidth={2} /><span>{v.label}</span></button>; })}
+        <div className="dk-seg">{SCREENS.map(v => { const Svg = ICONS[v.icon]; return <button key={v.id} className={`dk-tab dk-scr${scr === v.id ? " on" : ""}`} aria-label={v.label} onClick={() => go(v.id)}>
+          <Svg size={20} strokeWidth={2} /><span>{v.label}</span></button>; })}</div>
         <span className="dk-sep" />
         {DOCK.map(b => {
           const Svg = ICONS[b.icon];
