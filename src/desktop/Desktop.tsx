@@ -370,9 +370,9 @@ export function Desktop() {
           </article>}
         </section>
 
-        {/* 홈 오른쪽: 그날 할 일 짧게 (누르면 위 카드로) */}
-        {ready && list.length > 0 && <section className="dk-homelist dk-glass">
-          <div className="dk-box-k"><b>{rel} 할 일</b><em>{list.length - left}/{list.length} 완료</em></div>
+        {/* 홈 오른쪽: 그날 할 일 짧게 (누르면 위 카드로) + 빠른 추가를 한 카드로 (카드 하나만큼 높이를 아껴 낮은 모니터에서도 안 겹치게) */}
+        <section className={`dk-homelist dk-glass dk-today${ready && list.length > 0 ? "" : " empty"}`}>
+          {ready && list.length > 0 && <><div className="dk-box-k"><b>{rel} 할 일</b><em>{list.length - left}/{list.length} 완료</em></div>
           <ul className="dk-rows">
             {list.slice(0, 6).map((e, i) => (
               <li key={e.id} className={`${i === pos ? "on" : ""}${e.done ? " done" : ""}`} onClick={() => setAt(i)}>
@@ -383,17 +383,16 @@ export function Desktop() {
               </li>
             ))}
             {list.length > 6 && <li className="dk-blank" onClick={() => go("todo")}>외 {list.length - 6}개 · 할 일 화면에서 보기 →</li>}
-          </ul>
-        </section>}
-        <section className="dk-quick dk-glass">
-          <span className="dk-quick-k">빠른 추가</span>
-          <input className="dk-add" value={text} placeholder={`${rel}에 할 일 추가 · 예: 3시 회의, 내일 장보기 (Enter)`}
-            onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} />
-          <button className="dk-btn" onClick={() => go("todo")}>{rel} 계획 보기 →</button>
+          </ul></>}
+          <div className="dk-quick">
+            <input className="dk-add" value={text} placeholder={`${rel}에 할 일 추가 · 예: 3시 회의, 내일 장보기 (Enter)`}
+              onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} />
+            <button className="dk-btn" onClick={() => go("todo")}>{rel} 계획 보기 →</button>
+          </div>
         </section>
         <WordCard onMsg={setMsg} />
         {/* 다가오는 일: 고른 날 다음 7일 안의 안 한 일 (누르면 그날로) */}
-        {ready && upcoming.length > 0 && <section className="dk-homelist dk-glass">
+        {ready && upcoming.length > 0 && <section className="dk-homelist dk-glass dk-up">
           <div className="dk-box-k"><b>다가오는 일</b><em>{upcoming.length}</em></div>
           <ul className="dk-rows">
             {upcoming.map(e => (
@@ -450,8 +449,8 @@ export function Desktop() {
       ))}
 
       <nav ref={bar} className="dk-dock dk-glass">
-        {SCREENS.map(v => { const Svg = ICONS[v.icon]; return <button key={v.id} className={`dk-tab dk-scr${scr === v.id ? " on" : ""}`} aria-label={v.label} onClick={() => go(v.id)}>
-          <Svg size={20} strokeWidth={2} /><span>{v.label}</span></button>; })}
+        <div className="dk-seg">{SCREENS.map(v => { const Svg = ICONS[v.icon]; return <button key={v.id} className={`dk-tab dk-scr${scr === v.id ? " on" : ""}`} aria-label={v.label} onClick={() => go(v.id)}>
+          <Svg size={20} strokeWidth={2} /><span>{v.label}</span></button>; })}</div>
         <span className="dk-sep" />
         {DOCK.map(b => {
           const Svg = ICONS[b.icon];
