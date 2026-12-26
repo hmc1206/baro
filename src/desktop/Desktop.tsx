@@ -70,7 +70,11 @@ export function Desktop() {
     return marked.parse(md.trim() || "_내용이 없는 노트예요_", { async: false }) as string;
   }, [note]);
   const loadVault = () => loadDocs({ id: "__vault", name: "전체 노트", dir: "", kind: "notes" }).then(setVault).catch(() => {});
-  useEffect(() => { loadVault(); }, []);
+  useEffect(() => {
+    loadVault();
+    const un = listen("notes-changed", loadVault); // 공부 기록·실습 코드를 저장하면 그래프 색도 바로
+    return () => { un.then(f => f()); };
+  }, []);
   // 패널: 고정한 것은 다시 켜도 그 자리에. 고정 안 한 것은 바탕화면 빈 곳을 누르거나 Esc면 닫힘
   // 띄운 것끼리 겹치지 않게: 열거나 옮기기를 마치면 settle로 빈 곳에 맞춤 (방금 만진 패널이 비켜 감). 노트 카드도 자리 차지
   const noteOn = useRef(false);

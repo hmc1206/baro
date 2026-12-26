@@ -7,6 +7,7 @@ import { getConfig, Item, Action } from "../commands";
 import { loadDocs, rank, conceptDocs, criteriaOf, criterionHints, questionsOf, evidencePlan, Criterion, Doc, NoteSearch } from "../notes";
 import type { Mode, Notes, Stage, Shot, Memo, Removed, RecItem } from "./types";
 import { docCache, docsSig } from "./status";
+import { emit } from "@tauri-apps/api/event";
 import { RECORD, now, cmdBlock, listBlock, itemsOf, sectionRaw, dailyRaw, editTextOf, editBlockOf } from "./memo";
 
 type Conc = { stage: Doc } | null;
@@ -74,6 +75,7 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
   const loadDaily = () => { const date = now().date; return invoke<string>("memo_daily_read", { date }).then(daily => setMemo(m => ({ ...m, daily, dailyDate: date }))).catch(() => {}); };
   // 단계 노트를 다시 읽어 오른쪽 기록을 새로 (커리큘럼 화면도)
   const refreshStage = (st: Stage) => {
+    emit("notes-changed").catch(() => {}); // 바탕 그래프의 공부 기록 색도 바로
     if (st.search.id === VAULT.id) { loadVault(true); return; }
     docCache.delete(st.search.id);
     if (notes.search?.id === st.search.id) reloadDocs();
