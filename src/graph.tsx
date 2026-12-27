@@ -1,5 +1,5 @@
 // 노트 그래프: 노트 검색 폴더 안 노트끼리의 [[링크]]를 Obsidian 그래프 뷰처럼 그림
-//  - 원 크기 = 연결 수, 색 = 분류(폴더). 내가 공부 기록을 남긴 커리큘럼 노트는 금색 + 테두리 (studied.ts)
+//  - 원 크기 = 연결 수, 색 = 분류(폴더). 내가 공부 기록을 남긴 커리큘럼 노트는 노란색 (studied.ts)
 //  - 휠: 확대·축소 / 빈 곳 끌기: 이동 / 노드 끌기: 위치 옮기기 / 클릭: 선택 / 더블클릭: Obsidian에서 열기
 //  - 검색어와 맞는 노트만 진하게, 선택한 노트와 이웃은 강조
 //  - 로컬 그래프(⌘L): 선택한 노트에서 1·2단계 떨어진 노트만
@@ -25,12 +25,14 @@ function folderFn(docs: Doc[]) {
   return (d: Doc) => d.file.split("/").slice(0, -1)[n] ?? "(맨 위)";
 }
 
-// 폴더별 색: 노트가 많은 폴더부터 황금각(137.5°)씩 돌려 서로 잘 구분되게
+// 폴더별 색: 노트가 많은 폴더부터 황금각(137.5°)씩 돌려 서로 잘 구분되게. 노란색 근처(20~80°)는 공부 기록 전용이라 건너뜀
 function folderHues(docs: Doc[], folderOf: (d: Doc) => string) {
   const count = new Map<string, number>();
   for (const d of docs) count.set(folderOf(d), (count.get(folderOf(d)) ?? 0) + 1);
   const list = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  return list.map(([name, n], i) => ({ name, n, hue: Math.round((210 + i * 137.5) % 360) }));
+  let k = 0;
+  const next = (): number => { const h = Math.round((210 + k++ * 137.5) % 360); return h >= 20 && h <= 80 ? next() : h; };
+  return list.map(([name, n]) => ({ name, n, hue: next() }));
 }
 
 // 코드 블록(```·~~~)과 인라인 코드(`…`) 안의 [[…]]는 링크가 아니므로 지움
@@ -182,7 +184,7 @@ type Area = { left: number; top: number; right: number; bottom: number };
 type Tween = { t0: number; from: View; pos: Map<string, [number, number]>; ghosts: { x: number; y: number; r: number; color: (dark: boolean) => string }[] };
 const TWEEN_MS = 600;
 const ease = (t: number) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-const colorOf = (n: Node) => (dark: boolean) => n.mine ? (dark ? "#FFC53D" : "#E09600") : `hsl(${n.hue} 60% ${dark ? 62 : 48}%)`;
+const colorOf = (n: Node) => (dark: boolean) => n.mine ? (dark ? "#FFD83D" : "#E0A800") : `hsl(${n.hue} 60% ${dark ? 62 : 48}%)`;
 const radius = (n: Node, zoom = 1) => (3 + Math.sqrt(n.deg) * 2.2) / Math.sqrt(Math.min(zoom, 1));
 
 export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", local = 0, smooth = false, fitArea, onSelect, onOpen }: {
@@ -311,14 +313,10 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       g.nodes.forEach((n, i) => {
         const on = lit(i);
         // 바탕화면은 지금 할 일과 관련 없는 노트를 흐리게 하지만, 공부 기록 노트는 늘 알아볼 수 있게
-        ctx.globalAlpha = (on ? 1 : n.mine && props.current.smooth ? .85 : .15) * P[i].a;
+        ctx.globalAlpha = (on || (n.mine && props.current.smooth) ? 1 : .15) * P[i].a;
         ctx.fillStyle = colorOf(n)(dark);
         ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom), 0, Math.PI * 2); ctx.fill();
-        if (n.mine) { // 폴더 색이 비슷해도 구분되게 바깥 테두리
-          ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5 / s.zoom;
-          ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom) + 3 / s.zoom, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = 1 / s.zoom;
-        }
-        if (i === selI) { ctx.strokeStyle = text; ctx.lineWidth = 2 / s.zoom; ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom), 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = 1 / s.zoom; }
+        if (i === selI) { ctx.strokeStyle = text; ctx.lineWidth = 2 / s.zoom; ctx.stroke(); ctx.lineWidth = 1 / s.zoom; }
       });
       // 이름: 확대했을 때 전부, 아니면 선택·이웃·연결 많은 노드만
       ctx.font = `${11 / s.zoom}px -apple-system, "Apple SD Gothic Neo", sans-serif`;
