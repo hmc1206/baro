@@ -1036,6 +1036,9 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .dk-morning.on .dk-link { color: var(--accent-hi); }
 .dk-morning .dk-when-in { width: 84px; padding: 2px 6px; font-size: 11px; }
 
+/* 딥링크로 연 상자 잠깐 강조 (baro://screen/ledger) */
+.dk-flash { outline: 2px solid rgba(255, 214, 102, .9); outline-offset: 4px; transition: outline-color .4s; }
+
 /* 바탕화면 홈 '오늘의 단어' (WordCard.tsx) */
 .dk-word .dk-box-k em { margin-left: auto; }
 .dk-word-main { display: flex; flex-direction: column; gap: 6px; padding: 12px 12px 10px; border-radius: 12px; background: var(--tile); cursor: pointer; }
