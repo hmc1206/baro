@@ -310,7 +310,8 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       ctx.globalAlpha = 1;
       g.nodes.forEach((n, i) => {
         const on = lit(i);
-        ctx.globalAlpha = (on ? 1 : .15) * P[i].a;
+        // 바탕화면은 지금 할 일과 관련 없는 노트를 흐리게 하지만, 공부 기록 노트는 늘 알아볼 수 있게
+        ctx.globalAlpha = (on ? 1 : n.mine && props.current.smooth ? .85 : .15) * P[i].a;
         ctx.fillStyle = colorOf(n)(dark);
         ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom), 0, Math.PI * 2); ctx.fill();
         if (n.mine) { // 폴더 색이 비슷해도 구분되게 바깥 테두리
