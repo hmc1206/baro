@@ -1,5 +1,5 @@
 // 노트 그래프: 노트 검색 폴더 안 노트끼리의 [[링크]]를 Obsidian 그래프 뷰처럼 그림
-//  - 원 크기 = 연결 수, 색 = 분류(폴더)
+//  - 원 크기 = 연결 수, 색 = 분류(폴더). 내가 공부 기록을 남긴 커리큘럼 노트는 노란색 (studied.ts)
 //  - 휠: 확대·축소 / 빈 곳 끌기: 이동 / 노드 끌기: 위치 옮기기 / 클릭: 선택 / 더블클릭: Obsidian에서 열기
 //  - 검색어와 맞는 노트만 진하게, 선택한 노트와 이웃은 강조
 //  - 로컬 그래프(⌘L): 선택한 노트에서 1·2단계 떨어진 노트만
@@ -10,8 +10,9 @@
 //  - 노드 위치를 기억해 다시 열면 같은 모양으로 바로 보임. 움직임이 멈추면 다시 그리지 않음(CPU 절약)
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doc } from "./notes";
+import { studied } from "./app/studied";
 
-type Node = { doc: Doc; key: string; x: number; y: number; vx: number; vy: number; deg: number; hue: number; fixed?: boolean };
+type Node = { doc: Doc; key: string; x: number; y: number; vx: number; vy: number; deg: number; hue: number; mine: boolean; fixed?: boolean };
 type Graph = { nodes: Node[]; edges: [number, number][]; nbr: Set<number>[]; hub: number; warm: boolean; local: boolean; cacheKey: string };
 type Pos = Map<string, [number, number]>;
 
@@ -24,12 +25,14 @@ function folderFn(docs: Doc[]) {
   return (d: Doc) => d.file.split("/").slice(0, -1)[n] ?? "(맨 위)";
 }
 
-// 폴더별 색: 노트가 많은 폴더부터 황금각(137.5°)씩 돌려 서로 잘 구분되게
+// 폴더별 색: 노트가 많은 폴더부터 황금각(137.5°)씩 돌려 서로 잘 구분되게. 노란색 근처(20~80°)는 공부 기록 전용이라 건너뜀
 function folderHues(docs: Doc[], folderOf: (d: Doc) => string) {
   const count = new Map<string, number>();
   for (const d of docs) count.set(folderOf(d), (count.get(folderOf(d)) ?? 0) + 1);
   const list = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  return list.map(([name, n], i) => ({ name, n, hue: Math.round((210 + i * 137.5) % 360) }));
+  let k = 0;
+  const next = (): number => { const h = Math.round((210 + k++ * 137.5) % 360); return h >= 20 && h <= 80 ? next() : h; };
+  return list.map(([name, n]) => ({ name, n, hue: next() }));
 }
 
 // 코드 블록(```·~~~)과 인라인 코드(`…`) 안의 [[…]]는 링크가 아니므로 지움
@@ -154,14 +157,14 @@ function around(nbr: Set<number>[], root: number, depth: number): number[] {
   return [...seen].sort((a, b) => a - b);
 }
 
-function build(docs: Doc[], cacheKey: string, local: boolean, partial: boolean, hues: Map<string, number>, folderOf: (d: Doc) => string): Graph {
+function build(docs: Doc[], cacheKey: string, local: boolean, partial: boolean, hues: Map<string, number>, folderOf: (d: Doc) => string, mine: Set<string>): Graph {
   const { edges, nbr } = adjacency(docs);
   const saved = loadPos(cacheKey);
   // 처음 위치: 기억한 위치 → 없으면 기억한 이웃 근처 → 그것도 없으면 해바라기 배치(겹치지 않게 고르게 퍼짐)
   const nodes: Node[] = docs.map((doc, i) => {
     const r = 12 * Math.sqrt(i + 1), t = i * 2.39996;
     const [x, y] = saved.get(doc.file) ?? [r * Math.cos(t), r * Math.sin(t)];
-    return { doc, key: doc.file, x, y, vx: 0, vy: 0, deg: nbr[i].size, hue: hues.get(folderOf(doc)) ?? 0 };
+    return { doc, key: doc.file, x, y, vx: 0, vy: 0, deg: nbr[i].size, hue: hues.get(folderOf(doc)) ?? 0, mine: mine.has(doc.file) };
   });
   let known = 0;
   nodes.forEach((n, i) => {
@@ -178,9 +181,10 @@ function build(docs: Doc[], cacheKey: string, local: boolean, partial: boolean, 
 type View = { zoom: number; ox: number; oy: number };
 type Area = { left: number; top: number; right: number; bottom: number };
 // 그래프가 바뀔 때의 전환: 시작 시각, 시작 화면, 남는 노트의 이전 위치, 빠지는 노트(흐려지며 사라짐)
-type Tween = { t0: number; from: View; pos: Map<string, [number, number]>; ghosts: { x: number; y: number; r: number; hue: number }[] };
+type Tween = { t0: number; from: View; pos: Map<string, [number, number]>; ghosts: { x: number; y: number; r: number; color: (dark: boolean) => string }[] };
 const TWEEN_MS = 600;
 const ease = (t: number) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+const colorOf = (n: Node) => (dark: boolean) => n.mine ? (dark ? "#FFD83D" : "#E0A800") : `hsl(${n.hue} 60% ${dark ? 62 : 48}%)`;
 const radius = (n: Node, zoom = 1) => (3 + Math.sqrt(n.deg) * 2.2) / Math.sqrt(Math.min(zoom, 1));
 
 export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", local = 0, smooth = false, fitArea, onSelect, onOpen }: {
@@ -195,6 +199,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
   const folderOf = useMemo(() => folderFn(docs), [docs]);
   const folders = useMemo(() => folderHues(docs, folderOf), [docs, folderOf]);
   const hues = useMemo(() => new Map(folders.map(f => [f.name, f.hue])), [folders]);
+  const mine = useMemo(() => new Set(docs.filter(studied).map(d => d.file)), [docs]);
   const root = local && selected ? docs.findIndex(d => d.file === selected.file) : -1;
   // 보여 줄 노트 (번호 목록을 문자열로 바꿔 같은 집합이면 다시 만들지 않음). 로컬 → 폴더 → 연결 없는 노트 순서로 거름
   let idx = root >= 0 ? around(adj.nbr, root, local) : null;
@@ -204,7 +209,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
     idx = [...on].filter(i => i === root || [...adj.nbr[i]].some(j => on.has(j)));
   }
   const keep = idx ? idx.join(",") : "";
-  const g = useMemo(() => build(idx ? (keep ? keep.split(",").map(i => docs[+i]) : []) : docs, cacheKey, root >= 0, !!idx, hues, folderOf),
+  const g = useMemo(() => build(idx ? (keep ? keep.split(",").map(i => docs[+i]) : []) : docs, cacheKey, root >= 0, !!idx, hues, folderOf, mine),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [docs, keep, idx === null, cacheKey, hues, root >= 0]);
   // 화면 상태는 렌더링 없이 바뀌므로 ref에 보관. kick: 다음 프레임 그리기 예약
@@ -225,7 +230,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       const pos = new Map<string, [number, number]>();
       for (const n of g.nodes) { const o = old.get(n.key); if (!o) continue; pos.set(n.key, [o.x, o.y]); if (g.local) { n.x = o.x; n.y = o.y; } }
       const keep = new Set(g.nodes.map(n => n.key));
-      const ghosts = prev.nodes.filter(n => !keep.has(n.key)).map(n => ({ x: n.x, y: n.y, r: radius(n), hue: n.hue }));
+      const ghosts = prev.nodes.filter(n => !keep.has(n.key)).map(n => ({ x: n.x, y: n.y, r: radius(n), color: colorOf(n) }));
       s.tw = { t0: performance.now(), from: { zoom: s.zoom, ox: s.ox, oy: s.oy }, pos, ghosts };
     } else { s.zoom = 1; s.ox = 0; s.oy = 0; }
     let raf = 0, w = 0, h = 0;
@@ -295,7 +300,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       ctx.translate(w / 2 + s.ox, h / 2 + s.oy); ctx.scale(s.zoom, s.zoom);
       ctx.lineWidth = 1 / s.zoom;
       if (tw && e < 1) for (const q of tw.ghosts) {
-        ctx.globalAlpha = (1 - e) * .8; ctx.fillStyle = `hsl(${q.hue} 60% ${dark ? 62 : 48}%)`;
+        ctx.globalAlpha = (1 - e) * .8; ctx.fillStyle = q.color(dark);
         ctx.beginPath(); ctx.arc(q.x, q.y, q.r / Math.sqrt(Math.min(s.zoom, 1)), 0, Math.PI * 2); ctx.fill();
       }
       for (const [i, j] of g.edges) {
@@ -307,8 +312,9 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
       ctx.globalAlpha = 1;
       g.nodes.forEach((n, i) => {
         const on = lit(i);
-        ctx.globalAlpha = (on ? 1 : .15) * P[i].a;
-        ctx.fillStyle = `hsl(${n.hue} 60% ${dark ? 62 : 48}%)`;
+        // 바탕화면은 지금 할 일과 관련 없는 노트를 흐리게 하지만, 공부 기록 노트는 늘 알아볼 수 있게
+        ctx.globalAlpha = (on || (n.mine && props.current.smooth) ? 1 : .15) * P[i].a;
+        ctx.fillStyle = colorOf(n)(dark);
         ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom), 0, Math.PI * 2); ctx.fill();
         if (i === selI) { ctx.strokeStyle = text; ctx.lineWidth = 2 / s.zoom; ctx.stroke(); ctx.lineWidth = 1 / s.zoom; }
       });

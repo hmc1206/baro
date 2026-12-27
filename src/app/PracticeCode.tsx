@@ -1,6 +1,7 @@
 // "실습 코드" 줄: 개념 노트에 연결한 코드 파일·폴더 열기, 앞부분 보기, 연결·빼기 (바탕화면 개념 노트와 런처 공부 카드가 같이 씀)
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import { AttSearch, PickPreview, type Linked } from "../desktop/TodoFiles";
 import { addPractice, practicePaths, removePractice } from "./practice";
 
@@ -31,7 +32,7 @@ export function PracticeCode({ id, file }: { id: string; file: string }) {
     setBusy(true); setErr("");
     try {
       const md = await invoke<string>("note_read", { id, file }), next = f(md);
-      if (next !== md) await invoke("note_write", { id, file, base: md, content: next, name: "" });
+      if (next !== md) { await invoke("note_write", { id, file, base: md, content: next, name: "" }); emit("notes-changed").catch(() => {}); }
       await show(next);
     } catch (e) { if (cur.current === key) setErr(String(e)); }
     setBusy(false);
