@@ -13,6 +13,7 @@ import { useMemoScreen } from "./app/useMemoScreen";
 import { useStudy } from "./app/useStudy";
 import { groupByKind } from "./app/filekinds";
 import { useCalendar } from "./app/useCalendar";
+import { SplitBar } from "./app/SplitBar";
 import { MonthGrid } from "./app/MonthGrid";
 import { DateBar } from "./app/DateBar";
 import { ItemList, ResultView, AiView, PwForm, SearchForm, MissingLinks, LinksPanel, MemoSide, ClipPreview, FilePreviewPane, ActionMenu, Footer, DocEditor } from "./app/views";
@@ -232,10 +233,10 @@ export default function App() {
         </div>
       ) : mode === "memo" ? (
         // 빠른 메모: 왼쪽 저장할 곳 + 오른쪽 이미 적은 기록 (고른 칸 강조)
-        <div className="split">{listEl}<MemoSide shot={memo.shot} recRef={recRef} html={memoHtml} onRecClick={onRecClick} /></div>
+        <div className="split">{listEl}<SplitBar id="memo" /><MemoSide shot={memo.shot} recRef={recRef} html={memoHtml} onRecClick={onRecClick} /></div>
       ) : mode === "files" ? (
         // 파일 찾기: 왼쪽 목록 + 오른쪽 고른 파일 내용
-        <div className="split files-split">{listEl}<FilePreviewPane path={cur?.path} prev={filePrev?.path === cur?.path ? filePrev?.prev : undefined} loading={!!filePrev?.loading} /></div>
+        <div className="split files-split">{listEl}<SplitBar id="files" /><FilePreviewPane path={cur?.path} prev={filePrev?.path === cur?.path ? filePrev?.prev : undefined} loading={!!filePrev?.loading} /></div>
       ) : mode === "cal" ? (
         // 캘린더: 왼쪽 목록 + 오른쪽 한 달 달력. 달력에서 일정을 누르면 목록에서 고르고, 고른 걸 다시 누르면 실행
         <div className="split cal-split">{listEl}<MonthGrid month={month} events={cal.events} loading={cal.loading}
@@ -249,11 +250,12 @@ export default function App() {
           }} /></div>
       ) : mode === "clip" ? (
         // 클립보드 기록: 왼쪽 목록 + 오른쪽 전체 내용
-        <div className="split">{listEl}<ClipPreview clip={curClip} fallback={cur?.subtitle} /></div>
+        <div className="split">{listEl}<SplitBar id="clip" /><ClipPreview clip={curClip} fallback={cur?.subtitle} /></div>
       ) : mode === "note" ? (
         // 노트 검색: 왼쪽 목록 + 오른쪽 노트 미리보기 (+ 아직 없는 링크로 개념 노트 만들기)
         <div className="split">
           {listEl}
+          <SplitBar id="note" />
           <div className="preview" key={curDoc?.file} onScroll={hl.clear}>
             <article className={`md${notes.search?.kind === "curriculum" ? " tasks" : ""}`} onClick={onPreviewClick} onMouseUp={hl.onMouseUp}
               dangerouslySetInnerHTML={{ __html: nv.previewHtml }} />
