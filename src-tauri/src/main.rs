@@ -208,6 +208,24 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+// 딥링크: baro://screen/<home|todo|study> → 바탕화면 화면 전환, baro://panel/<패널> → 패널 열기 (헤이 맥이 `open`으로 부름)
+fn deep_link_target(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("baro://")?.trim_end_matches('/');
+    let (kind, name) = rest.split_once('/')?;
+    match kind {
+        "screen" if ["home", "todo", "study"].contains(&name) => Some(format!("screen:{name}")),
+        "screen" if name == "ledger" => Some("ledger".to_string()),
+        "panel" if ["calendar", "clipboard", "memo", "files", "window", "notes", "graph", "ai"].contains(&name) => Some(name.to_string()),
+        _ => None,
+    }
+}
+fn open_deep_links(app: &AppHandle, urls: Vec<String>) {
+    for u in urls {
+        let Some(p) = deep_link_target(&u) else { log::write(&format!("알 수 없는 딥링크: {u}")); continue };
+        if let Err(e) = { remember_front(app); desktop::open_panel(app, &data_dir(app), &p) } { log::write(&format!("딥링크 실패 {u}: {e}")); }
+    }
+}
+
 fn main() {
     log::init();
     // `baro --mcp`: 창 없이 MCP 서버로 (Claude Code 등에서 노트·할 일 사용)
@@ -359,6 +377,11 @@ fn main() {
                 if let Some(w) = app.get_webview_window("main") {
                     if !w.is_visible().unwrap_or(false) { toggle(&w, "baro"); }
                 }
+            }
+            // baro:// 주소(딥링크): Info.plist에 등록(tauri.conf plugins.deep-link) → macOS가 Opened로 넘겨 줌
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = e {
+                open_deep_links(app, urls.into_iter().map(|u| u.to_string()).collect());
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, e);
