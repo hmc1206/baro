@@ -31,6 +31,7 @@ mod dockbar;
 mod rag;
 mod search;
 mod shot;
+mod study;
 mod system;
 mod vault;
 mod vocab;
@@ -339,7 +340,7 @@ fn main() {
             cmd_config::get_config, cmd_launch::open_config, cmd_launch::system_cmd, cmd_launch::paste, cmd_launch::window_layout, cmd_ai::ask_ai,
             cmd_ai::ask_notes, cmd_ai::notes_embed_build, cmd_ai::save_ai, cmd_ai::nlm_pack, cmd_ai::nlm_save, cmd_ai::nlm_guide, cmd_launch::permissions, cmd_launch::open_settings, cmd_config::ext_list,
             cmd_config::ext_run, cmd_config::store_list, cmd_config::store_install, cmd_config::store_uninstall, cmd_config::get_hotkeys, cmd_config::set_hotkey,
-            cmd_config::suspend_hotkeys, cmd_notes::notes_load, cmd_notes::note_set_field, cmd_notes::note_toggle_task, cmd_notes::note_add_evidence,
+            cmd_config::suspend_hotkeys, cmd_notes::notes_load, cmd_notes::note_set_field, cmd_notes::note_toggle_task, cmd_notes::study_list, cmd_notes::study_ensure, cmd_notes::study_add, cmd_notes::study_add_evidence,
             cmd_notes::note_edit_evidence, cmd_notes::note_stage_status, cmd_notes::note_task_state, cmd_notes::notes_named, cmd_notes::note_add_record,
             cmd_notes::memo_daily, cmd_notes::memo_daily_read, cmd_notes::memo_daily_path, cmd_notes::shot_latest, cmd_notes::shot_save, cmd_notes::shot_read,
             cmd_notes::memo_remove, cmd_notes::memo_restore, cmd_notes::memo_replace, cmd_notes::clipboard_text, cmd_notes::note_create, cmd_notes::note_read,

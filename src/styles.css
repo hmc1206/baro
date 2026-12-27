@@ -1065,6 +1065,7 @@ textarea.search { resize: none; display: block; line-height: 1.4; font-family: i
 .pc { flex: none; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .preview .pc { margin-top: 14px; }
 .pc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.pc-row + .pc-row { margin-top: 6px; }
 .pc-row > b { margin-right: 4px; font-weight: 650; }
 .pc button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .pc .dk-att-chip { max-width: 100%; }

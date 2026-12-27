@@ -28,4 +28,6 @@ export type DocEd = { search: NoteSearch; doc: Doc; isNew?: boolean; base: strin
 // base = 열 때 파일 원문 (저장할 때 그사이 바뀌었는지 확인), start = 마지막으로 저장한(또는 연) 상태를 칸으로 다시 합친 글 (바뀜 표시용), init = 편집칸 처음 값
 export type Removed = { sec: string; st: Stage | null; id: string; file: string; date: string; line: number; text: string };
 // 기록 항목: "- " 줄 + 들여쓴 이어지는 줄, 또는 ``` 코드 블록 하나 (Rust wiki::items_in과 같은 규칙 — 지울 때 번호가 맞아야 함)
+// 내 공부 노트 (study.rs): 개념의 파트(배운 점·노트별 검증 등)마다 하나
+export type StudyPart = { part: string; file: string; body: string };
 export type RecItem = { i: number; first: string; text: string };

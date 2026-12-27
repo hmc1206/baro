@@ -15,10 +15,10 @@ test("내 기록 칸 끝에 넣고, 빼면 원문 그대로", () => {
   assert.equal(removePractice(ab, B), a);
   assert.equal(removePractice(a, A), NOTE);
 });
-test("내 기록 칸이 없으면 만들고, 코드 블록 안의 제목은 무시", () => {
+test("칸이 없으면 끝에 만들고, 코드 블록 안의 제목은 무시", () => {
   const md = "# 글\n```\n### 실습 코드\n```\n";
   const a = addPractice(md, B);
-  assert.equal(a, "# 글\n```\n### 실습 코드\n```\n\n## 내 기록\n\n### 실습 코드\n- [lab](file:///Volumes/Disk/lab)\n");
+  assert.equal(a, "# 글\n```\n### 실습 코드\n```\n\n### 실습 코드\n- [lab](file:///Volumes/Disk/lab)\n");
   assert.deepEqual(practicePaths(a), [B]);
 });
 test("한글 자모가 나뉜(NFD) 경로도 같은 파일로 보고, 경로는 그대로 돌려줌", () => {

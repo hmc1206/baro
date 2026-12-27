@@ -258,7 +258,7 @@ export default function App() {
             <article className={`md${notes.search?.kind === "curriculum" ? " tasks" : ""}`} onClick={onPreviewClick} onMouseUp={hl.onMouseUp}
               dangerouslySetInnerHTML={{ __html: nv.previewHtml }} />
             {hl.button}
-            {notes.search?.kind === "curriculum" && curDoc?.concept && curDoc.file && <PracticeCode id={notes.search.id} file={curDoc.file} />}
+            {notes.search?.kind === "curriculum" && curDoc?.concept && curDoc.file && <PracticeCode id={notes.search.id} file={curDoc.file} title={curDoc.name} />}
             {missingEl && <div className="links">{missingEl}</div>}
           </div>
         </div>

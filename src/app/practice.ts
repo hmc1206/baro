@@ -1,4 +1,4 @@
-// 실습 코드 연결: 개념 노트 "## 내 기록" 아래 "### 실습 코드" 칸에 "- [이름](file:///경로)" 줄로 저장
+// 실습 코드 연결: 그 개념의 내 "실습 코드" 노트(study.rs)의 "### 실습 코드" 칸에 "- [이름](file:///경로)" 줄로 저장
 // 코드는 복사하지 않고 위치만 적음 (Obsidian에서도 눌러서 열 수 있음)
 
 const TITLE = "### 실습 코드";
@@ -45,7 +45,7 @@ export function addPractice(md: string, path: string): string {
   if (s) { lines.splice(lastFilled(lines, s[0], s[1]) + 1, 0, item); return lines.join("\n"); }
   const rec = section(lines, "## 내 기록");
   if (rec) { lines.splice(lastFilled(lines, rec[0], rec[1]) + 1, 0, "", TITLE, item); return lines.join("\n"); }
-  return `${md.trimEnd()}\n\n## 내 기록\n\n${TITLE}\n${item}\n`;
+  return `${md.trimEnd()}\n\n${TITLE}\n${item}\n`;
 }
 
 // 연결 줄(과 그 아래 들여쓴 줄)만 지움. 칸이 비면 제목도 지움

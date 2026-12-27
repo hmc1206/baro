@@ -5,10 +5,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { marked } from "marked";
 import { getConfig, Item, Action } from "../commands";
 import { loadDocs, rank, conceptDocs, criteriaOf, criterionHints, questionsOf, evidencePlan, Criterion, Doc, NoteSearch } from "../notes";
-import type { Mode, Notes, Stage, Shot, Memo, Removed, RecItem } from "./types";
+import type { Mode, Notes, Stage, Shot, Memo, Removed, RecItem, StudyPart } from "./types";
 import { docCache, docsSig } from "./status";
 import { emit } from "@tauri-apps/api/event";
-import { RECORD, now, cmdBlock, listBlock, itemsOf, sectionRaw, dailyRaw, editTextOf, editBlockOf } from "./memo";
+import { RECORD, now, cmdBlock, listBlock, itemsOf, sectionRaw, dailyRaw, editTextOf, editBlockOf, isNoteLink } from "./memo";
 
 type Conc = { stage: Doc } | null;
 // 빠른 메모를 적을 수 있는 아무 노트 (Vault 전체). 고른 노트의 "### 메모" 칸에 날짜·시각과 함께 적음
@@ -42,6 +42,14 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
   const [picking, setPicking] = useState<{ prevQ: string; dir: string } | null>(null); // "다른 노트 고르기" 중: dir = 보고 있는 폴더 (Vault 기준, "" = 맨 위). 입력하면 전체에서 이름 검색
   // 빠른 메모가 개념 노트를 향할 때 그 노트의 완료 기준 (검증·설명·재현)
   const crit = useMemo(() => memo.stage?.doc.concept && memo.stage.doc.file ? criteriaOf(memo.stage.doc) : [], [memo.stage]);
+  // 이 개념(단계)에 만들어진 내 공부 노트: 파트마다 하나, 처음 적을 때 생김
+  const [study, setStudy] = useState<{ of: string; parts: StudyPart[] }>({ of: "", parts: [] });
+  const stageFile = memo.stage?.doc.file ?? "", stageFileRef = useRef("");
+  stageFileRef.current = stageFile;
+  const parts = study.of === stageFile ? study.parts : [];
+  const loadStudy = (file = stageFile) => file ? invoke<StudyPart[]>("study_list", { file })
+    .then(p => { if (stageFileRef.current === file) setStudy({ of: file, parts: p }); }).catch(memoFail) : undefined;
+  useEffect(() => { loadStudy(); }, [stageFile]); // eslint-disable-line react-hooks/exhaustive-deps
   // 빠른 메모 열기. stage는 커리큘럼 화면에서 "이 단계/개념에 기록하기"로 열 때만 (자동으로 단계를 잡지 않음)
   const openMemo = (stage?: Stage, from: Mode = null) => {
     setMemo({ stage: stage ?? null, from, saved: null, error: null });
@@ -92,10 +100,16 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
   const noteKey = (file: string) => `note:${file}`;
   const secName = (sec: string) => sec.startsWith("note:") ? NOTE_SEC : sec;
   const stageOf = (sec: string): Stage | null => {
-    if (!sec.startsWith("note:")) return memo.stage;
+    if (!sec || sec.startsWith("crit:")) return memo.stage; // crit: 커리큘럼 노트에 직접 적힌 예전 증거
+    if (!sec.startsWith("note:")) {
+      const p = parts.find(x => x.part === sec);
+      return p && memo.stage ? { search: memo.stage.search, doc: { ...memo.stage.doc, file: p.file, body: p.body } } : null;
+    }
     const file = sec.slice(5), doc = vaultDocs?.find(d => d.file === file);
     return doc ? { search: VAULT, doc } : null;
   };
+  const studyChanged = () => { loadStudy(); emit("notes-changed").catch(() => {}); }; // 바탕 그래프에 새 노트와 색도 바로
+  const refreshRec = (sec: string, st: Stage | null) => { if (sec === "daily") loadDaily(); else if (!sec.startsWith("note:")) studyChanged(); else if (st) refreshStage(st); };
   // 기록 지우기 (×를 두 번). 지운 내용은 ⌘Z로 되돌릴 수 있게 보관
   const removeRecord = async (sec: string, i: number) => {
     setDelPending(null);
@@ -107,7 +121,7 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
       .then(r => {
         setRemoved({ sec, st, id: args.id, file: args.file, date: args.date, line: r.line, text: r.text });
         setMemo(m => ({ ...m, saved: "지웠어요 · ⌘Z로 되돌리기", error: null }));
-        if (daily) loadDaily(); else refreshStage(st!);
+        refreshRec(sec, st);
       }).catch(memoFail);
   };
   const undoRemove = async () => {
@@ -117,7 +131,7 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
       .then(() => {
         setRemoved(null);
         setMemo(m => ({ ...m, saved: "되돌렸어요", error: null }));
-        if (r.sec === "daily") loadDaily(); else if (r.st) refreshStage(r.st);
+        refreshRec(r.sec, r.st);
       }).catch(memoFail);
   };
   // 기록 고치기 (✎): 그 항목 글을 입력칸에 불러오고, Enter로 같은 자리에 덮어씀
@@ -157,7 +171,7 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
       .then(() => {
         setEditing(null); setQ(""); setRemoved(null);
         setMemo(m => ({ ...m, saved: "고쳤어요", error: null }));
-        if (daily) loadDaily(); else refreshStage(st!);
+        refreshRec(ed.sec, st);
       }).catch(memoFail);
   };
   const onRecClick = (e: MouseEvent<HTMLElement>) => {
@@ -180,23 +194,37 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
     const { date, time } = now();
     await invoke("memo_daily", { date, time, text }).then(() => { memoDone(`오늘 Daily에 적었어요 · ${time}`); loadDaily(); }).catch(memoFail);
   };
-  const saveRecord = async (section: string, block: string, st = memo.stage) => {
-    if (!st || !block.trim()) return;
+  const saveRecord = async (section: string, block: string, st: Stage) => {
+    if (!block.trim()) return;
     await invoke("note_add_record", { id: st.search.id, file: st.doc.file, section, block })
       .then(() => {
-        if (st.search.id === VAULT.id) remember({ file: st.doc.file, name: st.doc.name });
+        remember({ file: st.doc.file, name: st.doc.name });
         memoDone(`${st.doc.name.split(":")[0]} · ${section}에 기록했어요`);
-        refreshStage(st); // 오른쪽 기록과 커리큘럼 화면을 새 내용으로
+        refreshStage(st); // 오른쪽 기록을 새 내용으로
       }).catch(memoFail);
   };
-  // 개념 메모: 완료 기준 줄 아래에 증거를 달고 체크 (재현은 머리말 evidence에도)
+  // 커리큘럼 기록: 커리큘럼 노트가 아니라 그 파트의 내 공부 노트에
+  const studyArgs = (st: Stage, part: string) => ({ file: st.doc.file, title: st.doc.name, part, date: now().date });
+  const saveStudy = async (part: string, block: string) => {
+    const st = memo.stage;
+    if (!st || !block.trim()) return;
+    await invoke("study_add", { ...studyArgs(st, part), block })
+      .then(() => { memoDone(`${st.doc.name.split(":")[0]} · 내 "${part}" 노트에 적었어요`); studyChanged(); }).catch(memoFail);
+  };
+  // 사진은 파트 노트 옆에 저장하므로 노트를 먼저 만듦
+  const attachStudy = async (text: string, st: Stage, part: string): Promise<string | null> => {
+    if (!memo.shot) return "";
+    try { return await attachShot(text, st.search.id, await invoke<string>("study_ensure", studyArgs(st, part))); }
+    catch (e) { memoFail(e); return null; }
+  };
+  // 완료 기준: 증거 글은 내 공부 노트에, 커리큘럼 노트에는 체크와 노트 링크만 (재현은 머리말 evidence에도)
   const saveEvidence = async (c: Criterion, block: string) => {
     const st = memo.stage;
     if (!st || !block.trim()) return;
     const today = now().date, d = st.doc, plan = evidencePlan(crit, c, d, today);
     const set = (key: string, value: string) => invoke("note_set_field", { id: st.search.id, file: d.file, key, value });
-    await invoke("note_add_evidence", { id: st.search.id, file: d.file, index: (d.taskBase ?? 0) + c.index, text: c.text,
-      date: today, body: block, field: /재현/.test(c.label) ? c.label : null })
+    await invoke("study_add_evidence", { ...studyArgs(st, c.label), index: (d.taskBase ?? 0) + c.index, text: c.text,
+      block: listBlock(`${today} ${block}`), field: /재현/.test(c.label) ? c.label : null })
       .then(() => stampStudied(d.file))
       // 상태·복습일·허브 상태는 Baro가 맞춤 (머리말이 없는 노트면 건너뜀)
       .then(() => plan.status ? set("status", plan.status).catch(() => {}) : undefined)
@@ -205,14 +233,14 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
         { id: st.search.id, file: d.concept.hubFile, index: d.concept.hubIndex, text: d.concept.hubText, value: plan.hub }).catch(() => {}) : undefined)
       .then(() => {
         const more = [plan.hub ? `허브 ${plan.hub}` : "", plan.status ? `status ${plan.status}` : "", plan.review ? `다음 복습 ${plan.review.slice(5)}` : ""].filter(Boolean);
-        memoDone(`${d.name.split(" ")[0]} · ${c.label} 증거를 적고 체크했어요${more.length ? ` · ${more.join(" · ")}` : ""}`);
-        refreshStage(st);
+        memoDone(`${d.name.split(" ")[0]} · 내 "${c.label}" 노트에 적고 체크했어요${more.length ? ` · ${more.join(" · ")}` : ""}`);
+        refreshStage(st); loadStudy();
       }).catch(memoFail);
   };
   const saveClipboard = async () => {
     const clip = (await invoke<string>("clipboard_text").catch(() => "")).trim();
     if (!clip) return memoFail("클립보드가 비어 있어요.");
-    await saveRecord(RECORD.cmd, cmdBlock(clip));
+    await saveStudy(RECORD.cmd, cmdBlock(clip));
   };
   // 스크린샷 파일 이름: 메모 첫 줄 (비어 있으면 스크린샷-시각)
   const shotName = (text: string) => text.split("\n")[0].trim() || `스크린샷-${now().time.replace(":", "")}`;
@@ -273,24 +301,25 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
     }
     // ⌘O: 메모를 적을 노트를 Obsidian에서 열기
     const openNote = (file: string) => invoke("open_url", { url: `obsidian://open?path=${encodeURIComponent(file)}` });
-    const openStage: Action = { title: "이 노트 열기 (Obsidian)", shortcut: "⌘O", run: async () => { if (st) await openNote(st.doc.file); } };
+    const mine = (part: string) => parts.find(p => p.part === part)?.file;
+    const openPart = (part: string): Action => ({ title: mine(part) ? "내 노트 열기 (Obsidian)" : "개념 노트 열기 (Obsidian)", shortcut: "⌘O", run: async () => { if (st) await openNote(mine(part) ?? st.doc.file); } });
     const openDaily: Action = { title: "오늘 Daily 열기 (Obsidian)", shortcut: "⌘O",
       run: () => invoke<string>("memo_daily_path", { date: now().date }).then(openNote) };
-    const rec = (section: string, glyph: string): Item => ({ id: `memo-${section}`, title: `${short} · ${section}`, subtitle: st!.doc.name, kind: "wiki", glyph,
+    const rec = (section: string, glyph: string): Item => ({ id: `memo-${section}`, title: section, subtitle: mine(section) ? "내 노트에 이어서 적기" : "처음 적으면 내 노트가 새로 생겨요", kind: "wiki", glyph,
       actions: [{ title: "기록", keep: true, run: async () => {
         if (!text && !memo.shot) return;
-        const emb = await attachShot(text, st!.search.id, st!.doc.file);
+        const emb = await attachStudy(text, st!, section);
         if (emb === null) return;
-        await saveRecord(section, section === RECORD.cmd ? [text && cmdBlock(text), emb].filter(Boolean).join("\n") : listBlock([text, emb].filter(Boolean).join("\n")));
-      } }, openStage] });
+        await saveStudy(section, section === RECORD.cmd ? [text && cmdBlock(text), emb].filter(Boolean).join("\n") : listBlock([text, emb].filter(Boolean).join("\n")));
+      } }, openPart(section)] });
     // 개념 노트면 완료 기준(검증·설명·재현) 칸을 맨 위에: 적은 글을 그 기준의 증거로 달고 체크
-    const crits = st ? crit.map((c, i): Item => ({ id: `memo-crit-${i}`, title: `${short} · ${c.label}${c.done ? " ✓" : ""}`, subtitle: c.desc, kind: "wiki", glyph: "curriculum",
+    const crits = st ? crit.map((c, i): Item => ({ id: `memo-crit-${i}`, title: `${c.label}${c.done ? " ✓" : ""}`, subtitle: c.desc, kind: "wiki", glyph: "curriculum",
       actions: [{ title: "증거 기록", keep: true, run: async () => {
         if (!text && !memo.shot) return;
-        const emb = await attachShot(text, st.search.id, st.doc.file);
+        const emb = await attachStudy(text, st, c.label);
         if (emb === null) return;
         await saveEvidence(c, [text, emb].filter(Boolean).join("\n"));
-      } }, openStage] })) : [];
+      } }, openPart(c.label)] })) : [];
     const recs = st ? [...crits, rec(RECORD.learn, "learn"), rec(RECORD.stuck, "stuck"), rec(RECORD.cmd, "cmdlog")] : [];
     // 최근에 메모한 노트: 고른 노트의 "### 메모" 칸에 "- 날짜 시각 내용"으로
     const noteItems = recent.map((r): Item => {
@@ -338,26 +367,28 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
       const name = f.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
       return src ? `<img class="rec-shot" src="${src}" alt="${name}" title="${name}">` : `<span class="rec-shot-name" data-shot="${encodeURIComponent(key)}">🖼 ${name}</span>`;
     }), { async: false }) as string;
+    const recItem = (it: RecItem, sec: string) => {
+      const ask = delPending === `${sec}:${it.i}`, ed = editing?.sec === sec && editing.i === it.i;
+      return `<div class="rec-item${ed ? " editing" : ""}">${md(it.text, sec)}`
+        + `<button class="rec-edit" data-sec="${sec}" data-i="${it.i}" title="고치기">✎</button>`
+        + `<button class="rec-del${ask ? " ask" : ""}" data-sec="${sec}" data-i="${it.i}" title="지우기">${ask ? "지우기?" : "×"}</button></div>`;
+    };
     const box = (on: boolean, title: string, sub: string, sec: string, items: RecItem[]) => {
       const shown = items.slice(-20).reverse(), n = items.length;
       return `<section class="rec${on ? " on" : ""}"><h4>${title} <span>${n ? `${n}개 · 최신순${n > 20 ? " · 최근 20개" : ""}` : ""}</span></h4>`
-        + (shown.length ? shown.map(it => {
-          const ask = delPending === `${sec}:${it.i}`, ed = editing?.sec === sec && editing.i === it.i;
-          return `<div class="rec-item${ed ? " editing" : ""}">${md(it.text, sec)}`
-            + `<button class="rec-edit" data-sec="${sec}" data-i="${it.i}" title="고치기">✎</button>`
-            + `<button class="rec-del${ask ? " ask" : ""}" data-sec="${sec}" data-i="${it.i}" title="지우기">${ask ? "지우기?" : "×"}</button></div>`;
-        }).join("") : `<p class="none">${sub}</p>`) + "</section>";
+        + (shown.length ? shown.map(it => recItem(it, sec)).join("") : `<p class="none">${sub}</p>`) + "</section>";
     };
-    const st = memo.stage, body = st?.doc.body ?? "";
-    // 완료 기준 칸: 기준 설명과 지금까지 단 증거 (✎ 고치기, 지우기는 Obsidian에서)
-    const critBox = (c: Criterion, i: number) => focus !== `memo-crit-${i}` ? "" : `<section class="rec${memoSel === `memo-crit-${i}` ? " on" : ""}"><h4>${c.label} <span>${c.done ? "✓ 체크됨" : "아직 체크 전"}${c.evidence.length ? ` · 증거 ${c.evidence.length}개` : ""}</span></h4>`
+    const st = memo.stage;
+    // 완료 기준 칸: 기준 설명과 내 공부 노트의 증거. 커리큘럼 노트에 직접 적힌 예전 증거가 있으면 함께 (고치기만)
+    const critBox = (c: Criterion, i: number) => { const old = c.evidence.map((e, n) => ({ e, n })).filter(x => !isNoteLink(x.e)); const mine = recordsOf(c.label); const count = old.length + mine.length; return focus !== `memo-crit-${i}` ? "" : `<section class="rec${memoSel === `memo-crit-${i}` ? " on" : ""}"><h4>${c.label} <span>${c.done ? "✓ 체크됨" : "아직 체크 전"}${count ? ` · 증거 ${count}개` : ""}</span></h4>`
       + `<ol class="ask">${questionsOf(c).map(x => `<li>${marked.parseInline(x, { async: false }) as string}</li>`).join("")}</ol>`
       + (/재현/.test(c.label) ? `<p class="none">기록하면 체크·evidence·status·복습일은 자동으로 바뀌어요</p>` : "")
-      + c.evidence.map((e, n) => ({ e, n })).slice(-6).map(({ e, n }) => `<div class="rec-item${editing?.sec === `crit:${i}` && editing.i === n ? " editing" : ""}">${md(e)}`
+      + mine.slice(-20).reverse().map(it => recItem(it, c.label)).join("")
+      + old.slice(-6).map(({ e, n }) => `<div class="rec-item${editing?.sec === `crit:${i}` && editing.i === n ? " editing" : ""}">${md(e)}`
         + `<button class="rec-edit solo" data-sec="crit:${i}" data-i="${n}" title="고치기">✎</button></div>`).join("") + "</section>"
       + (memoSel === `memo-crit-${i}` && st ? hintBox((/검증/.test(c.label) && st.doc.expect
         ? `<details><summary>기대 관찰 (예측을 적은 뒤 펼치기)</summary>\n\n${st.doc.expect.see}\n\n**변형 도전** — ${st.doc.expect.vary}\n\n</details>\n\n` : "")
-        + criterionHints(st.doc, c.label)) : "");
+        + criterionHints(st.doc, c.label)) : ""); };
     // 고른 기준에 답할 때 볼 노트 본문 칸 (정답 모음이 따로 없어 근거 칸을 보여 줌)
     const hintBox = (md: string) => md ? `<section class="rec hint"><h4>답 근거 <span>이 노트 본문에서</span></h4>${marked.parse(md, { async: false }) as string}</section>` : "";
     if (focus.startsWith("memo-crit-")) return crit.map(critBox).join("");
@@ -373,7 +404,7 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
     }
     if (st && [RECORD.learn, RECORD.stuck, RECORD.cmd].some(s => focus === `memo-${s}`)) {
       const s = focus.slice(5);
-      return box(true, `${st.doc.name.split(":")[0]} · ${s}`, "아직 없음", s, itemsOf(sectionRaw(body, s)));
+      return box(true, `${st.doc.name.split(":")[0]} · ${s}`, "아직 없음 · 처음 적으면 내 노트가 새로 생겨요", s, recordsOf(s));
     }
     if (focus.startsWith("memo-note:")) {
       const sec = focus.slice(5), ns = stageOf(sec);
@@ -381,7 +412,7 @@ export function useMemoScreen({ q, setQ, sel, setSel, mode, enter, input, notes,
       return box(true, `${ns.doc.name} · 메모`, picking ? "이 노트에는 아직 메모가 없어요" : "아직 없음 · 적으면 이 노트 끝 \"### 메모\" 칸에 날짜·시각과 함께 들어가요", sec, itemsOf(sectionRaw(ns.doc.body, NOTE_SEC)));
     }
     return box(true, "오늘 Daily", "오늘 적은 메모가 없어요", "daily", itemsOf(dailyRaw(memo.daily ?? "")));
-  }, [mode, memo.stage, memo.daily, focus, delPending, crit, editing, shots, vaultDocs, picking]);
+  }, [mode, memo.stage, memo.daily, focus, delPending, crit, editing, shots, vaultDocs, picking, study]);
   // 아직 안 읽은 기록 속 사진을 읽어 와 다시 그림 (못 읽으면 이름만 남김)
   useEffect(() => {
     const keys = [...new Set(Array.from(recRef.current?.querySelectorAll<HTMLElement>("[data-shot]") ?? []).map(e => decodeURIComponent(e.dataset.shot!)))].filter(k => !(k in shots));

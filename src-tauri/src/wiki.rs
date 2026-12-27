@@ -212,7 +212,7 @@ pub fn inside(dir: &str, file: &str) -> Result<std::path::PathBuf, String> {
 }
 
 // YAML 큰따옴표 문자열 ("와 \는 이스케이프)
-fn yaml_quote(v: &str) -> String { format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")) }
+pub fn yaml_quote(v: &str) -> String { format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")) }
 
 // 노트 머리말의 key 값만 바꿈. 없으면 머리말 끝에 추가. 본문은 그대로
 pub fn set_field(dir: &str, file: &str, key: &str, value: &str) -> Result<(), String> {
@@ -377,7 +377,7 @@ pub fn task_index_of(src: &str, needle: &str) -> Option<(usize, String)> {
     None
 }
 
-fn write_atomic(f: &Path, out: &str) -> Result<(), String> {
+pub fn write_atomic(f: &Path, out: &str) -> Result<(), String> {
     let tmp = f.with_extension("md.baro-tmp");
     std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, f).map_err(|e| e.to_string())
@@ -394,14 +394,22 @@ fn edit_task(dir: &str, file: &str, index: usize, text: &str, edit: impl FnOnce(
     write_atomic(&f, &out)
 }
 
-// 완료 기준 증거: index번째 할 일 줄을 체크하고, 그 줄(과 이미 단 증거) 바로 아래에 "  - 날짜 내용"을 붙임.
-// 여러 줄이면 둘째 줄부터 더 들여써서 같은 항목으로. field가 있으면 머리말 evidence 목록에도 "날짜 field: 첫 줄" 추가
-pub fn add_evidence(dir: &str, file: &str, index: usize, text: &str, date: &str, body: &str, field: Option<&str>) -> Result<(), String> {
-    let ok_date = date.len() == 10 && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
-    if !ok_date { return Err("날짜 형식이 잘못됐어요.".into()); }
+// 완료 기준 증거 글: index번째 할 일 줄을 체크하고, 그 줄(과 이미 단 증거) 바로 아래에 "  - 날짜 내용"을 붙임.
+// 여러 줄이면 둘째 줄부터 더 들여써서 같은 항목으로. field가 있으면 머리말 evidence 목록에도 "날짜 field: 첫 줄" 추가 (아래 with_evidence)
+pub fn is_date(d: &str) -> bool { d.len() == 10 && d.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() }) }
+
+// 완료 기준을 체크하고 내 공부 노트 링크를 한 줄 답. 그 기준 아래에 이미 링크가 있으면 체크만. dry면 쓰지 않고 확인만
+#[allow(clippy::too_many_arguments)]
+pub fn link_evidence(dir: &str, file: &str, index: usize, text: &str, date: &str, note: &str, field: Option<&str>, dry: bool) -> Result<(), String> {
+    if !is_date(date) { return Err("날짜 형식이 잘못됐어요.".into()); }
     let f = inside(dir, file)?;
     let src = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
-    let out = with_evidence(&src, index, text, date, body, field)?;
+    let (off, len, pos) = find_task(&src, index, text)?;
+    if dry { return Ok(()); }
+    let link = format!("[[{note}]]");
+    let linked = src[off + len..].lines().skip(1).take_while(|l| l.starts_with([' ', '\t'])).any(|l| l.contains(&link));
+    let out = if linked { let mut o = src.clone(); o.replace_range(off + pos..off + pos + 1, "x"); o }
+        else { with_evidence(&src, index, text, date, &link, field)? };
     write_atomic(&f, &out)
 }
 
@@ -532,7 +540,7 @@ fn insert_under(text: &str, heading: &str, block: &str) -> String {
 
 // 노트의 "내 기록" 칸(커리큘럼: 배운 점·막힌 점과 해결·사용한 명령어, 고른 노트: 메모)에 기록 추가
 pub fn add_record(dir: &str, file: &str, section: &str, block: &str) -> Result<(), String> {
-    if !["배운 점", "막힌 점과 해결", "사용한 명령어", "메모"].contains(&section) { return Err("기록할 칸 이름이 잘못됐어요.".into()); }
+    let section = record_section(section)?;
     if block.trim().is_empty() { return Err("기록할 내용이 없어요.".into()); }
     let f = inside(dir, file)?;
     let text = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
@@ -579,7 +587,12 @@ fn items_in(lines: &[&str], start: usize, end: usize) -> Vec<(usize, usize)> {
             i = j + 1;
         } else if lines[i].starts_with("- ") {
             let mut j = i + 1;
-            while j < end && !lines[j].trim().is_empty() && (lines[j].starts_with(' ') || lines[j].starts_with('\t')) { j += 1; }
+            // 들여쓴 줄이 이어지는 동안. 사이의 빈 줄도 뒤에 들여쓴 줄이 더 있으면 같은 항목 (화면 memo.ts itemsOf와 같은 규칙)
+            for (k, l) in lines.iter().enumerate().take(end).skip(i + 1) {
+                if l.trim().is_empty() { continue; }
+                if !l.starts_with([' ', '\t']) { break; }
+                j = k + 1;
+            }
             out.push((i, j));
             i = j;
         } else { i += 1; }
@@ -635,8 +648,9 @@ fn daily_file(vault: &str, date: &str) -> Result<std::path::PathBuf, String> {
     if date.len() != 10 || !date.chars().all(|c| c.is_ascii_digit() || c == '-') { return Err("날짜 형식이 잘못됐어요.".into()); }
     Ok(Path::new(vault).join("03_Daily").join(format!("{date}.md")))
 }
-fn record_section(section: &str) -> Result<&str, String> {
-    if ["배운 점", "막힌 점과 해결", "사용한 명령어", "메모"].contains(&section) { Ok(section) } else { Err("기록할 칸 이름이 잘못됐어요.".into()) }
+// 칸 이름은 완료 기준 라벨(노트별 검증 등)도 있어 고정 목록이 아님. 한 줄짜리 짧은 이름만
+pub fn record_section(section: &str) -> Result<&str, String> {
+    if !section.trim().is_empty() && !section.contains(['\n', '\r']) && !section.starts_with('#') && section.chars().count() <= 40 { Ok(section) } else { Err("기록할 칸 이름이 잘못됐어요.".into()) }
 }
 
 pub fn remove_record(dir: &str, file: &str, section: &str, index: usize, first: &str) -> Result<(usize, String), String> {

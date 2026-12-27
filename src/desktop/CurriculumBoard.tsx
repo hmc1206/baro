@@ -228,7 +228,7 @@ export function CurriculumBoard({ onReload }: { onReload?: () => void }) {
           {focus.loading ? empty("") : focus.error ? <p className="dk-cu-err">{focus.error}</p>
             : <article className="md dk-cu-md" onMouseUp={hl.onMouseUp} onScroll={hl.clear} dangerouslySetInnerHTML={{ __html: focusHtml }} />}
           {hl.button}
-          {focus.doc?.file && <PracticeCode id={focus.search.id} file={focus.doc.file} />}
+          {focus.doc?.file && <PracticeCode id={focus.search.id} file={focus.doc.file} title={focus.doc.name} />}
           {focus.c.hubIndex >= 0 && <div className="dk-cu-state" role="group" aria-label="학습 상태">
             {STATES.map(v => <button key={v} className={focus.c.status === v ? "on" : ""} disabled={edit.busy} onClick={() => setState(focus, v)}>{v}</button>)}
             {focus.doc?.file && (focus.c.status === "복습 필요" || (focus.c.status === "완료" && !!focus.c.review && focus.c.review <= localDate())) &&
