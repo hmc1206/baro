@@ -26,7 +26,8 @@ export function itemsOf(lines: string[]): RecItem[] {
   for (let i = 0; i < lines.length;) {
     let j = i + 1;
     if (lines[i].startsWith("```")) { while (j < lines.length && !lines[j].startsWith("```")) j++; j = Math.min(j + 1, lines.length); }
-    else if (lines[i].startsWith("- ")) { while (j < lines.length && lines[j].trim() && /^[ \t]/.test(lines[j])) j++; }
+    // 들여쓴 줄이 이어지는 동안. 사이의 빈 줄도 뒤에 들여쓴 줄이 더 있으면 같은 항목 (wiki.rs items_in과 같은 규칙)
+    else if (lines[i].startsWith("- ")) { for (let k = i + 1; k < lines.length; k++) { if (!lines[k].trim()) continue; if (!/^[ \t]/.test(lines[k])) break; j = k + 1; } }
     else { i++; continue; }
     out.push({ i: out.length, first: lines[i], text: lines.slice(i, j).join("\n") });
     i = j;
@@ -48,11 +49,15 @@ export function editTextOf(it: RecItem, sec: string): { text: string; time?: str
   if (sec === "daily") { const m = body[0].match(/^(\d\d:\d\d) ?(.*)$/); if (m) return { time: m[1], text: [m[2], ...body.slice(1)].join("\n") }; }
   if (sec === "메모") { const m = body[0].match(/^(\d{4}-\d\d-\d\d \d\d:\d\d) ?(.*)$/); if (m) return { time: m[1], text: [m[2], ...body.slice(1)].join("\n") }; }
   if (sec === RECORD.cmd && body.length === 1) { const m = body[0].match(/^`([^`]*)`$/); if (m) return { text: m[1] }; }
+  // 완료 기준 증거(노트별 검증 등): 앞 날짜는 떼어 둠
+  if (!(Object.values(RECORD) as string[]).includes(sec)) { const m = body[0].match(/^(\d{4}-\d\d-\d\d) ?(.*)$/); if (m) return { time: m[1], text: [m[2], ...body.slice(1)].join("\n") }; }
   return { text: body.join("\n") };
 }
+// 커리큘럼 노트의 증거 줄이 내 공부 노트 링크뿐인지 ("날짜 [[…]]"). 글은 그 노트에서 보여 줌
+export const isNoteLink = (ev: string) => /^\d{4}-\d\d-\d\d \[\[[^\]]+\]\]$/.test(ev.trim());
 // 고친 글 → 파일에 넣을 블록 (처음 저장할 때와 같은 모양)
 export function editBlockOf(sec: string, text: string, time?: string): string {
   const s = text.split("\n").map(l => l.trimEnd()).join("\n").trim();
-  if (sec === "daily" || sec === "메모") return listBlock(time ? `${time} ${s}` : s);
+  if (sec === "daily" || sec === "메모" || time) return listBlock(time ? `${time} ${s}` : s);
   return sec === RECORD.cmd ? cmdBlock(s) : listBlock(s);
 }

@@ -61,13 +61,6 @@ pub fn note_toggle_task(id: String, file: String, index: usize, text: String, do
     wiki::toggle_task(&record_dir(&app, &id)?, &file, index, &text, done)
 }
 
-// 커리큘럼 개념: 완료 기준(index번째 체크박스)에 증거를 달고 체크. field가 있으면 머리말 evidence에도
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub fn note_add_evidence(id: String, file: String, index: usize, text: String, date: String, body: String, field: Option<String>, app: AppHandle) -> Result<(), String> {
-    wiki::add_evidence(&record_dir(&app, &id)?, &file, index, &text, &date, &body, field.as_deref())
-}
-
 // 커리큘럼 개념: 완료 기준 아래 n번째 증거 고치기 (체크·상태는 그대로)
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -138,7 +131,10 @@ fn memo_note_dir(app: &AppHandle, vault: &Path, id: &str, file: &str) -> Result<
 pub async fn shot_read(id: String, file: String, name: String, app: AppHandle) -> Result<String, String> {
     let vault = PathBuf::from(config::load(&config_file(&app))?.vault_dir);
     let dir = memo_note_dir(&app, &vault, &id, &file)?.join("attachments");
-    tauri::async_runtime::spawn_blocking(move || shot::read(&dir, &name)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || shot::read(&dir, &name).or_else(|e| {
+        let d = study::concept_dir(&vault.to_string_lossy(), &file).ok_or(e)?;
+        shot::read(&d.join("attachments"), &name)
+    })).await.map_err(|e| e.to_string())?
 }
 
 // 스크린샷을 메모할 노트 옆 attachments/에 "날짜-이름"으로 저장하고, 그 폴더의 첨부 목록 노트에 링크 추가.
@@ -177,6 +173,28 @@ pub fn memo_daily_read(date: String, app: AppHandle) -> String {
 #[tauri::command]
 pub fn note_add_record(id: String, file: String, section: String, block: String, app: AppHandle) -> Result<(), String> {
     wiki::add_record(&record_dir(&app, &id)?, &file, &section, &block)
+}
+
+// 커리큘럼 공부 기록: 개념마다 파트별 내 노트에 (study.rs). file = 개념 노트
+fn vault_of(app: &AppHandle) -> Result<String, String> { Ok(config::load(&config_file(app))?.vault_dir) }
+
+#[tauri::command]
+pub fn study_list(file: String, app: AppHandle) -> Result<Vec<study::Part>, String> { study::list(&vault_of(&app)?, &file) }
+
+#[tauri::command]
+pub fn study_ensure(file: String, title: String, part: String, date: String, app: AppHandle) -> Result<String, String> {
+    study::ensure(&vault_of(&app)?, &file, &title, &part, &date)
+}
+
+#[tauri::command]
+pub fn study_add(file: String, title: String, part: String, date: String, block: String, app: AppHandle) -> Result<String, String> {
+    study::add(&vault_of(&app)?, &file, &title, &part, &date, &block)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn study_add_evidence(file: String, title: String, part: String, date: String, block: String, index: usize, text: String, field: Option<String>, app: AppHandle) -> Result<String, String> {
+    study::add_evidence(&vault_of(&app)?, &file, &title, &part, &date, &block, index, &text, field.as_deref())
 }
 
 // 클립보드 글자 (명령어 기록용)

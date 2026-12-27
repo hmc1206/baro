@@ -631,7 +631,7 @@ export function studyCard(d: Doc): { md: string; taskMap: number[] } {
       "결과를 먼저 예측해 적고, 직접 실행해서 맞는지 확인하세요."),
     step(3, [take(pick(/^Explain\b/), "skip"), ask].filter(Boolean).join("\n\n"), "노트를 닫고 60초 동안 문제 → 동작 → 실패하는 경우 순서로 말해 보세요."),
     step(4, take(pick(/^Explain\b|완료 기준/), "only"), "실습 결과·커밋·스크린샷 중 하나를 증거로 남기세요."),
-    "> ⌘N 이 개념 노트에 배운 점·막힌 점 기록 · ⌘D 상태 바꾸기 · ⌘O 노트 전체 열기",
+    "> ⌘N 내 노트에 배운 점·막힌 점·증거 적기 · ⌘D 상태 바꾸기 · ⌘O 노트 전체 열기",
   ].join("\n\n");
   return { md: toMarkdown(md, new Map()), taskMap };
 }

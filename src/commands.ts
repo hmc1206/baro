@@ -299,7 +299,7 @@ export function homeItems(ui: Ui): Item[] {
   return [
     go("apps", "app", "app", "앱 실행", "설치된 앱 전체 보기 · 이름으로 좁히기", "열기", async () => ui.openApps(), true),
     go("files", "file", "cmd", "파일 찾기", "홈 · 외장 디스크에서 이름으로 찾고 Finder로 위치 보기", "열기", async () => ui.openFiles(), true),
-    go("memo", "memo", "cmd", "빠른 메모", "오늘 Daily나 공부 중인 단계의 내 기록에 한 줄 적기", "열기", async () => ui.openMemo(), true),
+    go("memo", "memo", "cmd", "빠른 메모", "오늘 Daily나 공부 중인 개념의 내 노트에 한 줄 적기", "열기", async () => ui.openMemo(), true),
     go("cal", "daily", "cmd", "캘린더 · 할 일", config.notion_accounts ? `노션 계정 ${config.notion_accounts}개 일정 합쳐 보기 · 홈에서 글 치고 ⌘T면 바로 할 일 추가` : "노션 계정을 연결해 일정 합쳐 보기 · 할 일 추가", "열기", async () => ui.openCal(), true),
     go("clip", "clip", "cmd", "클립보드 기록", "복사했던 글을 다시 찾아 붙여넣기", "열기", async () => ui.openClip(), true),
     ex("calc", "calc", "calc", "계산기", "수식 입력 · 예: 12*3+4", "12*3+4"),
