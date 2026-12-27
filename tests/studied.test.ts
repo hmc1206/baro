@@ -15,3 +15,7 @@ test("기록 칸·메모·실습 코드·증거 중 하나라도 있으면 공�
   assert.ok(studied(doc(EMPTY.replace("  - 힌트", "  - 2026-11-23 인터넷은 통신망"))));
 });
 test("커리큘럼 노트가 아니면 메모가 있어도 제외", () => assert.equal(studied(doc("### 메모\n- 글\n", "project")), false));
+test("내 공부 노트는 공부 기록이고, 그 노트 링크만 남은 커리큘럼 노트는 아님", () => {
+  assert.ok(studied(doc("# 배운 점\n", "study-note")));
+  assert.equal(studied(doc(EMPTY.replace("  - 힌트", "  - 2026-12-27 [[P01-004 말로 설명]]"))), false);
+});

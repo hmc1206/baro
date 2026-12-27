@@ -10,7 +10,7 @@
 //  - 노드 위치를 기억해 다시 열면 같은 모양으로 바로 보임. 움직임이 멈추면 다시 그리지 않음(CPU 절약)
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doc } from "./notes";
-import { studied } from "./app/studied";
+import { isStudyNote, studied } from "./app/studied";
 
 type Node = { doc: Doc; key: string; x: number; y: number; vx: number; vy: number; deg: number; hue: number; mine: boolean; fixed?: boolean };
 type Graph = { nodes: Node[]; edges: [number, number][]; nbr: Set<number>[]; hub: number; warm: boolean; local: boolean; cacheKey: string };
@@ -22,17 +22,20 @@ function folderFn(docs: Doc[]) {
   const dirs = docs.map(d => d.file.split("/").slice(0, -1));
   let n = dirs[0]?.length ?? 0;
   for (const d of dirs) { let i = 0; while (i < n && i < d.length && d[i] === dirs[0][i]) i++; n = i; }
-  return (d: Doc) => d.file.split("/").slice(0, -1)[n] ?? "(맨 위)";
+  return (d: Doc) => isStudyNote(d) ? MINE : d.file.split("/").slice(0, -1)[n] ?? "(맨 위)"; // 내 공부 노트는 범례에서 따로 고를 수 있게
 }
+const MINE = "내 공부 노트";
 
 // 폴더별 색: 노트가 많은 폴더부터 황금각(137.5°)씩 돌려 서로 잘 구분되게. 노란색 근처(20~80°)는 공부 기록 전용이라 건너뜀
 function folderHues(docs: Doc[], folderOf: (d: Doc) => string) {
   const count = new Map<string, number>();
   for (const d of docs) count.set(folderOf(d), (count.get(folderOf(d)) ?? 0) + 1);
+  const mine = count.get(MINE);
+  count.delete(MINE);
   const list = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   let k = 0;
   const next = (): number => { const h = Math.round((210 + k++ * 137.5) % 360); return h >= 20 && h <= 80 ? next() : h; };
-  return list.map(([name, n]) => ({ name, n, hue: next() }));
+  return [...(mine ? [{ name: MINE, n: mine, hue: 48 }] : []), ...list.map(([name, n]) => ({ name, n, hue: next() }))];
 }
 
 // 코드 블록(```·~~~)과 인라인 코드(`…`) 안의 [[…]]는 링크가 아니므로 지움
@@ -310,14 +313,17 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
         ctx.beginPath(); ctx.moveTo(P[i].x, P[i].y); ctx.lineTo(P[j].x, P[j].y); ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      g.nodes.forEach((n, i) => {
+      const dot = (n: Node, i: number) => {
         const on = lit(i);
         // 바탕화면은 지금 할 일과 관련 없는 노트를 흐리게 하지만, 공부 기록 노트는 늘 알아볼 수 있게
         ctx.globalAlpha = (on || (n.mine && props.current.smooth) ? 1 : .15) * P[i].a;
         ctx.fillStyle = colorOf(n)(dark);
         ctx.beginPath(); ctx.arc(P[i].x, P[i].y, radius(n, s.zoom), 0, Math.PI * 2); ctx.fill();
         if (i === selI) { ctx.strokeStyle = text; ctx.lineWidth = 2 / s.zoom; ctx.stroke(); ctx.lineWidth = 1 / s.zoom; }
-      });
+      };
+      // 공부 기록 노트는 다른 점에 가리지 않게 나중에
+      g.nodes.forEach((n, i) => { if (!n.mine) dot(n, i); });
+      g.nodes.forEach((n, i) => { if (n.mine) dot(n, i); });
       // 이름: 확대했을 때 전부, 아니면 선택·이웃·연결 많은 노드만
       ctx.font = `${11 / s.zoom}px -apple-system, "Apple SD Gothic Neo", sans-serif`;
       ctx.textAlign = "center";
@@ -470,7 +476,7 @@ export function NoteGraph({ docs, matches, selected, loading, cacheKey = "", loc
           {folders.length > 1 && folders.slice(0, 10).map(f => (
             <button key={f.name} className={folder === f.name ? "on" : folder ? "off" : ""} title={`${f.name}만 보기 (다시 누르면 전체)`}
               onClick={() => setFolder(v => v === f.name ? null : f.name)}>
-              <i style={{ background: `hsl(${f.hue} 60% 55%)` }} />{f.name}<span>{f.n}</span>
+              <i style={{ background: f.name === MINE ? "#FFD83D" : `hsl(${f.hue} 60% 55%)` }} />{f.name}<span>{f.n}</span>
             </button>
           ))}
           <div className="graph-tools">
